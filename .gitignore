@@ -1,0 +1,6 @@
+/runtime/
+/app/bin/
+/app/build/
+__pycache__/
+*.py[cod]
+/reports/
