@@ -54,9 +54,11 @@ Kinds:
                 and verify Pro-Q 3-smooth curve quality.
   ui-waveform      (0.11.0) reject coarse waveform ring buffers (< 1024 pts) and uncurved strokes; reference
                 stimulus = 0.11.0/signals/ref-kick-lonlioni-04.wav & visual-refs/waveform-good-kick04-*.png.
-  ui-presets-standard  (0.11.0) Preset browser & section/tab preset standard (User Save/As, User Default,
-                Clipboard Copy/Paste, Init, Preset Folder/Delete, plus per-section/tab presets).
-  ui-chrome-standard   (0.11.0) Plug-in settings standard (Gear menu, JucePlugin_VersionString, TooltipWindow hover
+  ui-presets-standard  (0.11.0 / 0.12.0) preset browser & Preset Save UX standard (Factory/User tiers,
+                in-window NameBox Save Preset dialog on every Save with Folder picker + Replace guard,
+                no native OS save sheets, ~1.4 s SAVED flash with checked writes, Processor-level state +
+                tab-switch hygiene, User Default, Copy/Paste, Init, Folder/Delete, plus section/tab presets).
+  ui-chrome-standard   (0.11.0) plug-in settings standard (Gear menu, JucePlugin_VersionString, TooltipWindow hover
                 help toggle, GUI size choices down to 50%, small-screen startup clamp, corner resizer).
 A check that cannot run counts as FAIL when required (never as a pass). GATE PASS = every required check passed.
 Each run writes GATE.md + gate.json and a RECEIPT in <AIM Benchmark>/gate-receipts/<product>/<build hash>.json.
@@ -476,9 +478,15 @@ def k_ui_presets_standard(R, c, d):
     sys.path.insert(0, os.path.join(AIM_VER_DIR, "look"))
     import ui_standards as US
     src = subst(c.get("source", "{build.source}"), R, {"out": d}) or None
-    res = US.audit_ui_presets_standard(d, source_dir=src, require_section_presets=c.get("require_section_presets"), accepted=c.get("accepted"))
+    res = US.audit_ui_presets_standard(
+        d,
+        source_dir=src,
+        require_section_presets=c.get("require_section_presets"),
+        require_folder_picker=c.get("require_folder_picker"),
+        accepted=c.get("accepted"),
+    )
     bad = [iss["msg"] for iss in res["issues"] if iss["severity"] == "error"]
-    return res["pass"], f"{res['errors']} errors (multi_section={res.get('multi_section_detected')})", bad[:20], [os.path.join(d, "ui-presets-standard.json"), os.path.join(d, "UI-PRESETS-STANDARD.md")]
+    return res["pass"], f"{res['errors']} errors, {res.get('warnings', 0)} warnings (multi_section={res.get('multi_section_detected')})", bad[:20], [os.path.join(d, "ui-presets-standard.json"), os.path.join(d, "UI-PRESETS-STANDARD.md")]
 
 def k_ui_chrome_standard(R, c, d):
     sys.path.insert(0, os.path.join(AIM_VER_DIR, "look"))
@@ -636,7 +644,7 @@ def new(a):
         {"id": "ui-resize", "asks": ["vector resize", "start small"], "what": "UI scales cleanly without stretch, starts compact clamped to screen userArea (down to 50%), and offers corner resizer", "kind": "ui-resize"},
         {"id": "ui-popups", "asks": ["popup menus"], "what": "Popup menus anchor beside clicked control and use plugin theme LookAndFeel", "kind": "ui-popups"},
         {"id": "ui-brand-hygiene", "asks": ["branding"], "what": "No leaked reference brand names; unapproved graphic icons flagged for Dane sign-off", "kind": "ui-brand-hygiene", "accepted_icons": []},
-        {"id": "ui-presets-standard", "asks": ["preset box", "section presets"], "what": "MBS-standard top preset menu (User Save/Default/Copy/Paste/Init/Folder) plus per-section/tab presets when sectioned", "kind": "ui-presets-standard"},
+        {"id": "ui-presets-standard", "asks": ["preset box", "section presets", "save preset dialog", "saved flash"], "what": "Factory/User preset menu + always-open themed NameBox Save Preset dialog (Folder picker, Replace guard, SAVED flash, Processor-level state, tab-reset hygiene, User Default/Copy/Paste/Init/Folder + section presets)", "kind": "ui-presets-standard", "require_folder_picker": True},
         {"id": "ui-chrome-standard", "asks": ["gear menu", "hover help", "gui size"], "what": "Gear menu with visible version, TooltipWindow hover-help toggle, and 50%-150% GUI size selector", "kind": "ui-chrome-standard"},
     ]
     if prof in ("compressor", "eq"):

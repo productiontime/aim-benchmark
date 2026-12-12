@@ -8,6 +8,19 @@ AIM Benchmark is an audio plug-in QA toolkit for developers and AI-assisted buil
 - **Interface review** checks layout manifests for overlap, clipping, alignment, and hit targets. Source checks cover selected JUCE resize, EQ interaction, analyzer, and preset workflows.
 - **Reports** include structured JSON, Markdown, plots, and offline HTML where supported.
 
+## Preset save checks
+
+Run the source audit on a JUCE plug-in project:
+
+```powershell
+.\aim-bench.cmd ui-presets-standard --source "C:\Path\To\PluginSource" --require-folder-picker --out .\reports\presets
+```
+
+The audit looks for an in-plug-in Save dialog, explicit overwrite confirmation,
+feedback after a successful write, and active-preset state on the processor.
+The strict folder check is enabled by default in new gate profiles. The audit
+uses source patterns, so use its findings to guide a manual check in the plug-in.
+
 ## Windows x64 preview
 
 Download the Windows x64 ZIP from [Releases](../../releases), extract the entire ZIP, then open PowerShell in the extracted folder. Python and the measurement dependencies are included.

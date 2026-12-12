@@ -1411,9 +1411,9 @@ def audit_ui_waveform(out_dir, source_dir=None, pictures=None, mode="auto", acce
     return res
 
 
-# ------------------------------------------------------------------ 7. UI-PRESETS-STANDARD (MBS Gold Standard)
-def audit_ui_presets_standard(out_dir, source_dir=None, require_section_presets=None, accepted=None):
-    """Verify full preset browser & section/tab preset workflow."""
+# ------------------------------------------------------------------ 7. UI-PRESETS-STANDARD (Preset Save UX)
+def audit_ui_presets_standard(out_dir, source_dir=None, require_section_presets=None, require_folder_picker=None, accepted=None):
+    """Verify full preset browser, Preset Save UX standard, and section/tab preset workflow."""
     os.makedirs(out_dir, exist_ok=True)
     files = _walk_cpp(source_dir)
     issues = []
@@ -1425,17 +1425,23 @@ def audit_ui_presets_standard(out_dir, source_dir=None, require_section_presets=
         return res
 
     # Focus on non-test / non-reference files
-    prod_code = "\n".join(
-        stripped for rel, _, _, _, stripped in files
+    prod_files = [
+        (rel, full, raw, lines, stripped)
+        for rel, full, raw, lines, stripped in files
         if not re.search(r"(^Tests/|Tools/|OriginalPluginForComparison|StudyEditor)", rel)
-    )
+    ]
+    top_prod_files = [
+        item for item in prod_files
+        if not re.search(r"(^03-sections/|^06-shared/)", item[0])
+    ]
+    prod_code = "\n".join(stripped for _, _, _, _, stripped in prod_files)
 
     checks = [
-        ("presets-missing-user-save", r"Save Preset|Save As|saveNameBox|FileBrowserComponent::saveMode", "Top preset bar must support **Save Preset / Save Preset As...** to user files (not read-only factory list)."),
-        ("presets-missing-user-default", r"User Default|Save Current As Default|Save as default|userDefault", "Top preset bar must support **Save Current As Default / Load User Default / Clear User Default**."),
+        ("presets-missing-user-save", r"Save Preset|Save As|saveNameBox|askSavePreset|askName|showName\s*\(|openWithFolder|SavePresetDialog|PresetSaveDialog", "Top preset bar must support **Save Preset / Save Preset As...** to user files via an in-plugin dialog (not read-only factory list or native OS sheet)."),
+        ("presets-missing-user-default", r"User Default|Save Current As Default|Save as default|userDefault|saveAsDefault|saveTabDefault", "Top preset bar must support **Save Current As Default / Load User Default / Clear User Default**."),
         ("presets-missing-clipboard", r"(Copy Preset|Paste Preset|SystemClipboard::copyTextToClipboard)", "Top preset bar must support **Copy Preset / Paste Preset** via clipboard."),
-        ("presets-missing-folder-delete", r"(Show Preset Folder|Open Preset Folder|revealToUser)", "Top preset bar must include **Show/Open Preset Folder** (and Delete Preset for user presets)."),
-        ("presets-missing-init-step", r"\bInit\b", "Top preset bar must provide an **Init (clean start)** option plus `<` / `>` prev/next preset stepping."),
+        ("presets-missing-folder-delete", r"(Show Preset Folder|Open Preset Folder|Open user presets folder|revealToUser)", "Top preset bar must include **Show/Open Preset Folder** (and Delete Preset for user presets)."),
+        ("presets-missing-init-step", r"(\bInit\b|loadInit|startFresh)", "Top preset bar must provide an **Init (clean start)** option plus `<` / `>` prev/next preset stepping."),
     ]
     for kind, rx, desc in checks:
         if not re.search(rx, prod_code, re.I):
@@ -1446,6 +1452,163 @@ def audit_ui_presets_standard(out_dir, source_dir=None, require_section_presets=
                 "line": 0,
                 "msg": f"{desc}.",
             })
+
+    # Pillar 1: Always open themed in-plugin Save Preset dialog (NameBox), no native OS save sheets, no silent overwrites
+    if not re.search(r"(NameBox|saveNameBox|askSavePreset|askName|showName\s*\(|openWithFolder|SavePresetDialog|PresetSaveDialog)", prod_code):
+        extra = " (`FileBrowserComponent::saveMode` found instead)" if re.search(r"FileBrowserComponent::saveMode", prod_code) else ""
+        issues.append({
+            "kind": "presets-missing-in-window-save-dialog",
+            "severity": "error",
+            "file": "",
+            "line": 0,
+            "msg": f"All preset naming, folder picking, and Replace confirmation must open inside an in-plugin themed `Save Preset` (`NameBox`) dialog — never native OS `FileChooser` save sheets{extra}.",
+        })
+
+    for rel, _, _, _, stripped in top_prod_files:
+        if re.search(r"(HeaderBar|SleekHeader|PresetBar|TopBar)", rel, re.I):
+            for lno, ln in enumerate(stripped.splitlines(), 1):
+                if "FileBrowserComponent::saveMode" in ln:
+                    issues.append({
+                        "kind": "presets-native-save-dialog",
+                        "severity": "error",
+                        "file": rel,
+                        "line": lno,
+                        "msg": f"`{rel}:{lno}` top header save bar opens a native OS `FileChooser::saveMode` sheet instead of an in-plugin themed `NameBox` Save Preset dialog.",
+                    })
+                    break
+
+    silent_rx_1 = re.compile(r"if\s*\(\s*!\s*asNew\b[^;{]{0,120}(existsAsFile|isNotEmpty)\s*\(\s*\)\s*\)\s*\{?[^{};]{0,180}(savePreset|writePreset|replaceWithData|writeTo)")
+    silent_rx_2 = re.compile(r"command\s*==\s*2[^;{]{0,120}currentPresetFile\.existsAsFile\s*\(\s*\)[^;{]{0,120}(writePreset|savePreset|writeTo)")
+    for rel, _, _, _, stripped in top_prod_files:
+        if re.search(r"(SleekHeader|HeaderBar|RailEditor|PresetBar|TopBar)", rel, re.I):
+            m_silent = silent_rx_1.search(stripped) or silent_rx_2.search(stripped)
+            if m_silent:
+                lno = stripped[:m_silent.start()].count("\n") + 1
+                issues.append({
+                    "kind": "presets-silent-overwrite",
+                    "severity": "error",
+                    "file": rel,
+                    "line": lno,
+                    "msg": f"`{rel}:{lno}` silently overwrites an active preset without opening the dialog — every Save click must open the pre-filled themed `Save Preset` dialog.",
+                })
+
+    # Pillar 2: Two-tier Factory/User menu, pre-filled Folder picker, and explicit Replace guard
+    has_factory_tier = bool(re.search(r'("Factory presets"|"Factory"|factoryPresetFolder|N::dir\s*\(\s*"Factory")', prod_code))
+    has_user_tier = bool(re.search(r'("User presets"|"User"|userPresetFolder|N::dir\s*\(\s*"User")', prod_code))
+    if not (has_factory_tier and has_user_tier):
+        issues.append({
+            "kind": "presets-missing-factory-user-tiers",
+            "severity": "error",
+            "file": "",
+            "line": 0,
+            "msg": f"Top preset menu must expose distinct **Factory** ({has_factory_tier}) and **User** ({has_user_tier}) tiers/submenus.",
+        })
+
+    has_dup_check = bool(re.search(r"(existsAsFile|isNameTaken|replacing\s*\(|existsFolder|existsFn)", prod_code))
+    has_replace_lbl = bool(re.search(r"\bReplace\b", prod_code, re.I))
+    has_replace_warn = bool(re.search(r"(writes over it|replaces it|already exists|already saved|overwrite)", prod_code, re.I))
+    if not (has_dup_check and has_replace_lbl and has_replace_warn):
+        issues.append({
+            "kind": "presets-missing-replace-guard",
+            "severity": "error",
+            "file": "",
+            "line": 0,
+            "msg": (
+                f"Save Preset dialog must pre-fill active name/folder and guard overwrites with an explicit warning + **Replace** button label "
+                f"(dup_check={has_dup_check}, replace_label={has_replace_lbl}, overwrite_warning={has_replace_warn})."
+            ),
+        })
+
+    has_folder_picker = bool(re.search(r"(openWithFolder|folderMode|\+\s*New Folder|<none>|listUserFolders|newFolderEditor)", prod_code))
+    if not has_folder_picker:
+        has_user_subfolders = bool(re.search(r"(userPresetFolder|listUserFolders|openWithFolder)", prod_code))
+        sev = "error" if (require_folder_picker is True or has_user_subfolders) else "warning"
+        issues.append({
+            "kind": "presets-missing-folder-picker",
+            "severity": sev,
+            "file": "",
+            "line": 0,
+            "msg": (
+                "Save Preset dialog lacks a themed **Folder** selector (`<none>`, existing subfolders, `+ New Folder...`) "
+                "using anchored `MenuFeel` popup positioning (`withTargetScreenArea`)."
+            ),
+        })
+
+    # Pillar 3: Visual SAVED confirmation flash (~1.4 s) + checked write return values
+    has_flash_trig = bool(re.search(r"(flashSaved|isSavedFlashActive|savedFlashUntil|savedBanner|savedFeedback)", prod_code))
+    has_saved_lit = bool(re.search(r'"SAVED"', prod_code))
+    if not (has_flash_trig and has_saved_lit):
+        issues.append({
+            "kind": "presets-missing-saved-flash",
+            "severity": "error",
+            "file": "",
+            "line": 0,
+            "msg": (
+                f"Header must flash visible **`\"SAVED\"`** confirmation (~1.4 s) after every successful save/replace "
+                f"(flash_timer={has_flash_trig}, saved_literal={has_saved_lit})."
+            ),
+        })
+
+    write_call_rx = re.compile(r"\b(savePreset|writePreset|replaceWithData|writeTo)\s*\(")
+    checked_write_rx = re.compile(r"(\bif\s*\(|\bbool\s+\w+\s*=|\bconst\s+bool\s+\w+\s*=|\bauto\s+\w+\s*=|\?|&&|\|\||return\s+(false|true)\b)")
+    for rel, _, _, _, stripped in top_prod_files:
+        s_lines = stripped.splitlines()
+        for idx, line in enumerate(s_lines):
+            pos = line.find("flashSaved")
+            if pos < 0 or re.search(r"\b(void|bool)\s+([A-Za-z_]\w*::)?flashSaved\s*\(", line):
+                continue
+            if not re.search(r"\bflashSaved\s*\(", line):
+                continue
+            prev_non_empty = [ln for ln in s_lines[max(0, idx - 4):idx] if ln.strip()][-3:]
+            pre_on_line = line[:pos]
+            combined = "\n".join(prev_non_empty + [pre_on_line])
+            if write_call_rx.search(combined) and not checked_write_rx.search(combined):
+                issues.append({
+                    "kind": "presets-unchecked-save-write",
+                    "severity": "error",
+                    "file": rel,
+                    "line": idx + 1,
+                    "msg": f"`{rel}:{idx + 1}` calls `flashSaved()` after an unchecked save write — inspect disk write return value before flashing confirmation.",
+                })
+                break
+
+    # Pillar 4: Processor-level state persistence & tab-switch hygiene
+    proc_files = [
+        (rel, stripped)
+        for rel, _, _, _, stripped in top_prod_files
+        if re.search(r"(^|/)(PluginProcessor|Processor|Plugin)\.(h|hpp|cpp|inc)$", rel, re.I)
+        or re.search(r"\bpublic\s+(juce::)?AudioProcessor\b", stripped)
+    ]
+    preset_state_rx = re.compile(r"\b(currentPresetFile|currentPresetName|currentPresetKey|sleekPresetName|activePresetFile|activePresetName|loadedPresetFile)\b")
+    if proc_files:
+        proc_code = "\n".join(s for _, s in proc_files)
+        if not preset_state_rx.search(proc_code):
+            issues.append({
+                "kind": "presets-state-not-on-processor",
+                "severity": "error",
+                "file": proc_files[0][0],
+                "line": 1,
+                "msg": "Active preset tracking (`currentPresetFile`, `currentPresetName`, `currentPresetKey`) must live on the **Processor**, not only on the Editor component, so closing/reopening the DAW window keeps the loaded preset state.",
+            })
+
+    if re.search(r"\bcurrentPresetFile\b", prod_code):
+        reset_name_rx = re.compile(r"\b(sleekPresetName|currentPresetName|activePresetName)\s*(\.\s*clear\s*\(\s*\)|=\s*(\"\"|juce::String\s*\(\s*\)|startName\s*\())")
+        decl_name_rx = re.compile(r"\b(juce::)?String\s+(sleekPresetName|currentPresetName|activePresetName)\b")
+        clear_file_rx = re.compile(r"\bcurrentPresetFile\s*=\s*(juce::File\s*(\(\s*\)|\{\s*\})|\{\s*\})")
+        for rel, _, _, _, stripped in top_prod_files:
+            s_lines = stripped.splitlines()
+            for idx, line in enumerate(s_lines):
+                if reset_name_rx.search(line) and not decl_name_rx.search(line):
+                    win = "\n".join(s_lines[max(0, idx - 3):min(len(s_lines), idx + 4)])
+                    if not clear_file_rx.search(win):
+                        issues.append({
+                            "kind": "presets-stale-file-on-reset",
+                            "severity": "error",
+                            "file": rel,
+                            "line": idx + 1,
+                            "msg": f"`{rel}:{idx + 1}` resets active preset name without clearing `currentPresetFile`, risking saving onto a previous tab/preset's file.",
+                        })
+                        break
 
     # Detect multi-section / tabbed DSP plugins (e.g. Compressor + SidechainDrawer/EQ, or 2+ 03-sections/* dirs)
     sec_dirs = {
@@ -1475,27 +1638,29 @@ def audit_ui_presets_standard(out_dir, source_dir=None, require_section_presets=
 
     kept, suppressed = _apply_accepted(issues, accepted)
     errs = [i for i in kept if i["severity"] == "error"]
+    warns = [i for i in kept if i["severity"] == "warning"]
     clean = len(errs) == 0
     res = {
         "check": "ui-presets-standard",
         "files_scanned": len(files),
         "multi_section_detected": multi_section,
         "errors": len(errs),
-        "warnings": 0,
+        "warnings": len(warns),
         "suppressed": len(suppressed),
         "pass": clean,
         "issues": kept,
     }
     json.dump(res, open(os.path.join(out_dir, "ui-presets-standard.json"), "w"), indent=2)
     lines = [
-        f"# UI Presets Standard Audit (MBS Benchmark): {'PASS' if clean else 'FAIL'}",
-        f"Scanned {len(files)} files (multi-section/tabbed: {multi_section}). {len(errs)} errors.",
+        f"# UI Presets Standard Audit: {'PASS' if clean else 'FAIL'}",
+        f"Scanned {len(files)} files (multi-section/tabbed: {multi_section}). {len(errs)} errors, {len(warns)} warnings.",
         "",
     ]
     for iss in kept:
-        lines.append(f"- **[ERROR]** {iss['msg']}")
+        tag = "[WARNING]" if iss["severity"] == "warning" else "[ERROR]"
+        lines.append(f"- **{tag}** `{iss['kind']}`: {iss['msg']}")
     if not kept:
-        lines.append("- Clean: Factory + User Save/As, User Default, Copy/Paste, Init, Folder/Delete, and Section/Tab presets verified.")
+        lines.append("- Clean: Factory + User tiers, in-window Save Preset dialog (NameBox + Folder picker + Replace guard), `SAVED` confirmation flash with checked writes, Processor state persistence, tab-reset hygiene, User Default, Copy/Paste, Init, Folder/Delete, and Section/Tab presets verified.")
     open(os.path.join(out_dir, "UI-PRESETS-STANDARD.md"), "w").write("\n".join(lines) + "\n")
     return res
 
@@ -1601,10 +1766,16 @@ def main_ui_presets_standard(argv):
     ap = argparse.ArgumentParser(prog="aim-bench ui-presets-standard")
     ap.add_argument("--source")
     ap.add_argument("--require-section-presets", action="store_true", default=None)
+    ap.add_argument("--require-folder-picker", action="store_true", default=None)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
-    res = audit_ui_presets_standard(a.out, source_dir=a.source, require_section_presets=a.require_section_presets)
-    print(f"[ui-presets-standard] {'PASS' if res['pass'] else 'FAIL'} ({res['errors']} err) -> {a.out}/UI-PRESETS-STANDARD.md")
+    res = audit_ui_presets_standard(
+        a.out,
+        source_dir=a.source,
+        require_section_presets=a.require_section_presets,
+        require_folder_picker=a.require_folder_picker,
+    )
+    print(f"[ui-presets-standard] {'PASS' if res['pass'] else 'FAIL'} ({res['errors']} err, {res.get('warnings', 0)} warn) -> {a.out}/UI-PRESETS-STANDARD.md")
     return 0 if res["pass"] else 1
 
 
