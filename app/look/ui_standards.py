@@ -2713,3 +2713,266 @@ def main_ui_text_alignment(argv):
     res = audit_ui_text_alignment(a.out, source_dir=a.source, pictures=a.pictures)
     print(f"[ui-text-alignment] {'PASS' if res['pass'] else 'FAIL'} ({res['errors']} err, {res['warnings']} warn) -> {a.out}/UI-TEXT-ALIGNMENT.md")
     return 0 if res["pass"] else 1
+
+
+# ------------------------------------------------------------------ 12. UI-CONTROL-READOUTS (2026-12-17)
+def audit_ui_control_readouts(
+    out_dir,
+    source_dir=None,
+    pictures=None,
+    layout_path=None,
+    spec_path=None,
+    accepted_numberless_controls=None,
+    accepted=None,
+):
+    """Verify every knob, fader, and dual-thumb slider shows a live numeric readout (always-visible OR hover/drag callout bubble)."""
+    os.makedirs(out_dir, exist_ok=True)
+    files = _walk_cpp(source_dir)
+    issues = []
+
+    prod_files = [
+        item for item in files
+        if not re.search(r"(^Tests/|Tools/|OriginalPluginForComparison|StudyEditor|ClickAll|Snap\.)", item[0])
+    ]
+    all_code = "\n".join(item[4] for item in prod_files)
+
+    # Layer 1: Custom-painted continuous controls (e.g. Paint.inc / paint(Graphics&))
+    paint_blocks = []
+    for rel, _, _, _, stripped in prod_files:
+        for m in re.finditer(r"void\s+paint\s*\([^\)]*\)[^{]*\{", stripped):
+            start = m.start()
+            # Walk braces from '{' to matching '}'
+            depth = 0
+            idx = m.end() - 1
+            while idx < len(stripped):
+                ch = stripped[idx]
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        paint_blocks.append((rel, stripped[start:idx + 1]))
+                        break
+                idx += 1
+
+    has_live_paint_bubble = False
+    for _, body in paint_blocks:
+        if re.search(
+            r"\b(hover\w*|isMouseOver\w*|mouseOver\w*|draw\w*Bubble|callout)\b[\s\S]{0,220}\b(readout|format\w*|getCurrentValueAsText|getTextFromValue|drawText|drawFittedText|bubble|callout|valuePopup)\b",
+            body,
+            re.I,
+        ):
+            has_live_paint_bubble = True
+            break
+
+    non_knob_rx = re.compile(r"^(?:peak|peaks|meter|energy|rms|vu|gr|gainreduction|phase|lfo|wave|waveform|led|glow|alpha|spectrum|fft)", re.I)
+    if paint_blocks and not has_live_paint_bubble:
+        paint_all = "\n".join(b for _, b in paint_blocks)
+        for rel, body in paint_blocks:
+            drawn_ids = []
+            # Direct calls like norm(HP), norm(DHP), norm(Pre), norm(Low), mixKnob()
+            for m in re.finditer(r"\bnorm\s*\(\s*([A-Za-z_]\w*)(?:\s*\+\s*[A-Za-z0-9_]+)?\s*\)", body):
+                pid = m.group(1)
+                if pid in ("i", "j", "k", "idx", "index", "c", "ch", "band"):
+                    continue
+                if non_knob_rx.match(pid):
+                    continue
+                if pid not in drawn_ids:
+                    drawn_ids.append(pid)
+            # Brace initializer loops like for (int i : {HP, LP}) { ... norm(i) ... }
+            for m in re.finditer(r"for\s*\([^)]*:\s*\{([^}]+)\}\s*\)[^{]{0,60}\{([^}]{0,260})\}", body):
+                if "norm(" in m.group(2):
+                    for pid in re.findall(r"\b([A-Za-z_]\w*)\b", m.group(1)):
+                        if not non_knob_rx.match(pid) and pid not in drawn_ids:
+                            drawn_ids.append(pid)
+
+            for pid in drawn_ids:
+                # Does paint() format or draw the numeric value of pid anywhere?
+                # (Static literal labels like `"PRE   ms"` do NOT count — require readout/format/text-from-value/value string of pid.)
+                has_id_readout = bool(
+                    re.search(rf"\b(?:readout|format\w*|valueText|valueString|textFor|displayValue)\s*\(\s*{re.escape(pid)}(?:\s*\+|\s*\))", body)
+                    or re.search(rf"(?:drawText|drawFittedText|setText|label\s*\()[^\n;]*\b{re.escape(pid)}\b", body)
+                    and re.search(rf"(?:readout|String|getText|getCurrentValueAsText|p\.get)\s*\([^\n;]*\b{re.escape(pid)}\b", body)
+                    or re.search(rf"(?:dial|knob|slider|fader)\s*\([^\n;]*\bnorm\s*\(\s*{re.escape(pid)}\s*\)[^\n;]*(?:readout|format\w*|String|getText)", body)
+                )
+                # Curve parameters like Shape embedded cleanly next to an adjacent parameter readout (e.g. Duck) are exempted only if pid itself is NOT targeted by mouseDrag
+                if not has_id_readout:
+                    is_direct_control = bool(
+                        re.search(
+                            rf"(?:active\s*==\s*{re.escape(pid)}|(?:norm|dial|rail|silver|knob|slider|fader)\s*\([^;\n]*\b{re.escape(pid)}\b|\b{re.escape(pid)}\b[^\n;]{{0,80}}(?:norm|mouseDrag|0\.f|specs|dial|rail|silver))",
+                            all_code,
+                        )
+                    )
+                    if is_direct_control:
+                        issues.append({
+                            "kind": "control-missing-visible-readout",
+                            "severity": "error",
+                            "needs_approval": True,
+                            "control_id": pid,
+                            "file": rel,
+                            "line": 1,
+                            "msg": (
+                                f"NEEDS_APPROVAL [ask Dane] (`{rel}`): Continuous control `{pid}` is drawn without an always-visible numeric readout "
+                                "or a live hover/drag value callout bubble in `paint()` — add live numeric feedback (e.g. `20ms`, `20Hz`, `-3%`) so users see values move."
+                            ),
+                        })
+
+    # Layer 2: Standard JUCE Slider::NoTextBox audit (grouped by directory+stem)
+    shared_laf_draws_value = bool(
+        re.search(
+            r"(?:drawRotarySlider|drawLinearSlider)[\s\S]{0,600}(?:getTextFromValue|getCurrentValueAsText|valueText|readout|valStr|drawText|drawFittedText)",
+            all_code,
+        )
+        or re.search(r"(?:Slider::TextBoxBelow|Slider::TextBoxAbove|Slider::TextBoxRight|Slider::TextBoxLeft)", all_code)
+        and not re.search(r"NoTextBox", all_code)
+    )
+    units = {}
+    unit_order = []
+    for rel, _, _, _, stripped in prod_files:
+        stem = os.path.splitext(rel)[0]
+        if stem not in units:
+            units[stem] = {"rels": [], "code": []}
+            unit_order.append(stem)
+        units[stem]["rels"].append(rel)
+        units[stem]["code"].append(stripped)
+
+    for stem in unit_order:
+        rel = units[stem]["rels"][0]
+        code = "\n".join(units[stem]["code"])
+        m_ntb = re.search(r"Slider::NoTextBox", code)
+        if not m_ntb:
+            continue
+        is_reusable_slider_subclass = bool(re.search(r"class\s+\w+\s*:\s*public\s+(?:juce::)?Slider\b", code))
+        has_popup = bool(re.search(r"setPopupDisplayEnabled\s*\(\s*true\b", code) or (is_reusable_slider_subclass and re.search(r"drawBubble|getSliderPopupFont", code)))
+        has_draw = bool(re.search(
+            r"(?:drawText|drawFittedText|setText)[\s\S]{0,260}(?:getTextFromValue|getCurrentValueAsText|getValue\s*\(|format|readout|valueText|valStr|pLabel|Pan C|dB|Hz|ms|%)",
+            code,
+            re.I,
+        ))
+        has_companion = bool(re.search(r"(?:valueLabel|valLabel|readoutLabel|valueBubble|hoverBubble|ValueCell|ParamCell|readout\s*\()", code, re.I))
+        has_shared_laf_draw = bool(re.search(r"(?:drawRotarySlider|drawLinearSlider)[\s\S]{0,600}(?:getTextFromValue|getCurrentValueAsText|valueText|readout)", all_code))
+        if not (has_popup or has_draw or has_companion or has_shared_laf_draw):
+            lno = code[:m_ntb.start()].count("\n") + 1
+            issues.append({
+                "kind": "slider-notextbox-no-readout",
+                "severity": "error",
+                "needs_approval": True,
+                "control_id": os.path.basename(rel),
+                "file": rel,
+                "line": lno,
+                "msg": (
+                    f"NEEDS_APPROVAL [ask Dane] (`{rel}:{lno}`): Slider sets `Slider::NoTextBox` without `setPopupDisplayEnabled(true)`, "
+                    "a hover/drag value bubble, or a companion live value readout."
+                ),
+            })
+
+    # Layer 3a: Live motion + moving numeric readout spec (when --spec provided)
+    if spec_path and os.path.isfile(spec_path):
+        import states as ST
+        st_res = ST.check_states(spec_path, os.path.join(out_dir, "states_readouts"))
+        for r in st_res.get("results", []):
+            if not r.get("pass"):
+                issues.append({
+                    "kind": "control-readout-not-moving",
+                    "severity": "error",
+                    "needs_approval": False,
+                    "control_id": r["id"],
+                    "file": os.path.basename(spec_path),
+                    "line": 0,
+                    "msg": f"`{r['id']}` failed live value motion verification: {r['reason']}",
+                })
+
+    # Layer 3b: Layout + screenshot OCR verification (when layout + screenshots provided and no live paint hover bubble overrides static view)
+    pics = _expand_pictures(pictures)
+    if layout_path and os.path.isfile(layout_path) and pics and not has_live_paint_bubble:
+        import layout_audit as LA
+        _, items, _ = LA.load_layout_spec(layout_path=layout_path)
+        num_rx = re.compile(r"(?:[+-]?\d+(?:\.\d+)?|\d+/\d+[DT]?)", re.I)
+        cont_kinds = {"knob", "dial", "slider", "fader", "range", "range-slider"}
+        for p in pics:
+            o = _ocr_picture(p)
+            texts = o.get("texts", [])
+            if not texts:
+                continue
+            for it in items:
+                if str(it.get("kind", "")).lower() not in cont_kinds:
+                    continue
+                bx, by, bw, bh = it["x"], it["y"], it["w"], it["h"]
+                pad = max(24, int(0.45 * max(bw, bh)))
+                has_num = any(
+                    num_rx.search(t.get("text", ""))
+                    and (bx - pad) <= (t["x"] + t["w"] * 0.5) <= (bx + bw + pad)
+                    and (by - pad) <= (t["y"] + t["h"] * 0.5) <= (by + bh + pad)
+                    for t in texts
+                )
+                if not has_num:
+                    issues.append({
+                        "kind": "control-no-number-in-screenshot",
+                        "severity": "error",
+                        "needs_approval": True,
+                        "control_id": it["id"],
+                        "file": os.path.basename(p),
+                        "line": int(by),
+                        "msg": (
+                            f"NEEDS_APPROVAL [ask Dane] (`{os.path.basename(p)}`): Control `{it['id']}` ({it.get('kind')}) has no visible number in or near its box — "
+                            "show a permanent readout or live hover/drag value bubble."
+                        ),
+                    })
+
+    num_rxs = [re.compile(x["match"] if isinstance(x, dict) else str(x), re.I) for x in (accepted_numberless_controls or [])]
+    filtered = []
+    suppressed = []
+    for iss in issues:
+        if any(rx.search(iss.get("control_id", "")) or rx.search(iss["msg"]) or rx.search(iss.get("file", "")) for rx in num_rxs):
+            suppressed.append(iss)
+        else:
+            filtered.append(iss)
+    kept, acc_sup = _apply_accepted(filtered, accepted)
+    suppressed.extend(acc_sup)
+
+    errs = [i for i in kept if i["severity"] == "error"]
+    clean = len(errs) == 0
+    res = {
+        "check": "ui-control-readouts",
+        "files_scanned": len(prod_files),
+        "pictures_scanned": len(pics),
+        "has_live_paint_bubble": has_live_paint_bubble,
+        "errors": len(errs),
+        "warnings": 0,
+        "suppressed": len(suppressed),
+        "pass": clean,
+        "issues": kept,
+    }
+    json.dump(res, open(os.path.join(out_dir, "ui-control-readouts.json"), "w"), indent=2)
+    lines = [
+        f"# UI Control Readouts Audit: {'PASS' if clean else 'FAIL'}",
+        f"Scanned {len(prod_files)} source files, {len(pics)} pictures (live_hover_bubble={has_live_paint_bubble}). {len(errs)} errors.",
+        "",
+    ]
+    for iss in kept:
+        lines.append(f"- **[ERROR]** `{iss['kind']}`: {iss['msg']}")
+    if not kept:
+        lines.append("- Clean: all knobs, faders, and sliders provide a live visible or hover/drag numeric readout.")
+    open(os.path.join(out_dir, "UI-CONTROL-READOUTS.md"), "w").write("\n".join(lines) + "\n")
+    return res
+
+
+def main_ui_control_readouts(argv):
+    ap = argparse.ArgumentParser(prog="aim-bench ui-control-readouts")
+    ap.add_argument("--source")
+    ap.add_argument("--pictures", nargs="*")
+    ap.add_argument("--layout")
+    ap.add_argument("--spec")
+    ap.add_argument("--accepted-numberless-control", action="append", default=[])
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    res = audit_ui_control_readouts(
+        a.out,
+        source_dir=a.source,
+        pictures=a.pictures,
+        layout_path=a.layout,
+        spec_path=a.spec,
+        accepted_numberless_controls=a.accepted_numberless_control,
+    )
+    print(f"[ui-control-readouts] {'PASS' if res['pass'] else 'FAIL'} ({res['errors']} err) -> {a.out}/UI-CONTROL-READOUTS.md")
+    return 0 if res["pass"] else 1

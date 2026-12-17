@@ -68,6 +68,8 @@ Kinds:
   ui-section-consistency  (0.12.0) require newly added sections/panels (especially MOVE boxes across RANDOM/PATTERN/
                 HUMAN/PUSH) to reuse the plugin's existing canonical UI standard or prompt Dane before deviating.
   ui-text-alignment  (0.12.0) reject off-center or edge-colliding button/pill labels in UI screenshots (wired into ui-text too).
+  ui-control-readouts  (0.12.0) require every knob, fader, and dual-thumb slider to expose a live moving numeric readout
+                       (always visible or hover/drag value bubble; supports "accepted_numberless_controls").
 A check that cannot run counts as FAIL when required (never as a pass). GATE PASS = every required check passed.
 Each run writes GATE.md + gate.json and a RECEIPT in <AIM Benchmark>/gate-receipts/<product>/<build hash>.json.
 `verify` (for install scripts): the bundle's hash has a PASS receipt, made with today's REQUIREMENTS.json (same sha256),
@@ -337,7 +339,13 @@ def k_ui_motion(R, c, d):
     if c.get("spec"):
         sp = subst(c["spec"], R, {"out": d})
     else:
-        sp = {"layout": subst(c.get("layout", ""), R, {"out": d}), "scale": c.get("scale", 1.0), "check_bleed": c.get("check_bleed", False), "controls": c.get("controls", [])}
+        sp = {
+            "layout": subst(c.get("layout", ""), R, {"out": d}),
+            "scale": c.get("scale", 1.0),
+            "check_bleed": c.get("check_bleed", False),
+            "require_readout": c.get("require_readout", False),
+            "controls": c.get("controls", []),
+        }
     res = ST.check_states(sp, d)
     bad = [f"{r['id']}: {r['reason']}" for r in res["results"] if not r["pass"]]
     ev.append(os.path.join(d, "states.json"))
@@ -579,6 +587,25 @@ def k_ui_text_alignment(R, c, d):
     bad = [iss["msg"] for iss in res["issues"] if iss["severity"] == "error"]
     return res["pass"], f"{res['errors']} errors, {res.get('warnings', 0)} warnings", bad[:20], [os.path.join(d, "ui-text-alignment.json"), os.path.join(d, "UI-TEXT-ALIGNMENT.md")]
 
+def k_ui_control_readouts(R, c, d):
+    sys.path.insert(0, os.path.join(AIM_VER_DIR, "look"))
+    import ui_standards as US
+    src = subst(c.get("source", "{build.source}"), R, {"out": d}) or None
+    pics = _opt_pictures(R, c, d)
+    lay = subst(c["layout"], R, {"out": d}) if c.get("layout") else None
+    sp = subst(c["spec"], R, {"out": d}) if c.get("spec") else None
+    res = US.audit_ui_control_readouts(
+        d,
+        source_dir=src,
+        pictures=pics,
+        layout_path=lay,
+        spec_path=sp,
+        accepted_numberless_controls=c.get("accepted_numberless_controls"),
+        accepted=c.get("accepted"),
+    )
+    bad = [iss["msg"] for iss in res["issues"] if iss["severity"] == "error"]
+    return res["pass"], f"{res['errors']} errors", bad[:20], [os.path.join(d, "ui-control-readouts.json"), os.path.join(d, "UI-CONTROL-READOUTS.md")]
+
 def k_audio_baseline(R, c, d):
     sys.path.insert(0, AIM_VER_DIR)
     import doctor as DOC
@@ -648,6 +675,7 @@ def run_gate(a):
             elif k == "ui-value-formatting": res = k_ui_value_formatting(R, c, d)
             elif k == "ui-section-consistency": res = k_ui_section_consistency(R, c, d)
             elif k == "ui-text-alignment": res = k_ui_text_alignment(R, c, d)
+            elif k == "ui-control-readouts": res = k_ui_control_readouts(R, c, d)
             elif k == "audio-baseline": res = k_audio_baseline(R, c, d)
             else: res = (False, f"unknown kind {k}", [], [])
         except Exception as e: res = (False, f"could not run: {e}"[:200], [], [])
@@ -690,7 +718,7 @@ def verify(a):
         for p, h in c["evidence"].items():
             if not os.path.exists(p) or sha_file(p) != h: return no(f"evidence changed or missing: {p}")
     for c in R["requirements"]:                    # cheap checks again, now
-        if c["kind"] in ("params-order", "source-text", "params-hygiene", "ui-resize", "ui-popups", "eq-filter-behavior", "ui-brand-hygiene", "ui-spectrum", "ui-waveform", "ui-presets-standard", "ui-chrome-standard", "ui-value-formatting", "ui-section-consistency", "ui-text-alignment"):
+        if c["kind"] in ("params-order", "source-text", "params-hygiene", "ui-resize", "ui-popups", "eq-filter-behavior", "ui-brand-hygiene", "ui-spectrum", "ui-waveform", "ui-presets-standard", "ui-chrome-standard", "ui-value-formatting", "ui-section-consistency", "ui-text-alignment", "ui-control-readouts"):
             d = os.path.join(tempfile.gettempdir(), f"aim-gate-verify-{os.getpid()}", c["id"]); os.makedirs(d, exist_ok=True)
             fn = {
                 "params-order": k_params, "source-text": k_source_text, "params-hygiene": k_params_hygiene,
@@ -699,7 +727,7 @@ def verify(a):
                 "ui-spectrum": k_ui_spectrum, "ui-waveform": k_ui_waveform,
                 "ui-presets-standard": k_ui_presets_standard, "ui-chrome-standard": k_ui_chrome_standard,
                 "ui-value-formatting": k_ui_value_formatting, "ui-section-consistency": k_ui_section_consistency,
-                "ui-text-alignment": k_ui_text_alignment,
+                "ui-text-alignment": k_ui_text_alignment, "ui-control-readouts": k_ui_control_readouts,
             }[c["kind"]]
             ok, summary, _, _ = fn(R, c, d)
             if not ok and c.get("required", True): return no(f"{c['id']} fails now: {summary}")
@@ -736,6 +764,7 @@ def new(a):
         {"id": "ui-chrome-standard", "asks": ["gear menu", "hover help", "gui size"], "what": "Gear menu with visible version, TooltipWindow hover-help toggle, and 50%-150% GUI size selector", "kind": "ui-chrome-standard"},
         {"id": "ui-value-formatting", "asks": ["rounded numbers", "value formatting", "decimal rounding", "number rules"], "what": "All UI readouts and parameter strings follow 3-digit + unit + +dB rules (no raw floats like 0.975066%; see blocks/DaneNumbers.h)", "kind": "ui-value-formatting", "accepted_hardware_dials": []},
         {"id": "ui-section-consistency", "asks": ["section consistency", "move standard", "reuse existing pattern"], "what": "New sections reuse the plugin's existing canonical UI standard (MOVE triggers/rates/steps across RANDOM/PATTERN/HUMAN/PUSH) unless Dane approves a deviation", "kind": "ui-section-consistency", "accepted_deviations": []},
+        {"id": "ui-control-readouts", "asks": ["knob readout", "hover value", "live numbers", "control readout"], "what": "Every knob, fader, and dual-thumb slider shows a live moving numeric value (always visible or hover/drag bubble like 20ms/-3%/20Hz)", "kind": "ui-control-readouts", "accepted_numberless_controls": []},
     ]
     if prof in ("compressor", "eq"):
         reqs.append({"id": "eq-filter-behavior", "asks": ["low cut high cut"], "what": "Low Cut / High Cut bands bend via Q resonance on vertical drag and support slopes", "kind": "eq-filter-behavior", "require_eq": prof == "eq"})

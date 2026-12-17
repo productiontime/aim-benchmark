@@ -20,6 +20,7 @@ Nothing is hidden behind one music null: every number is compared and every gap 
   bench.py ui-value-formatting [--source <src>] [--pictures <glob>] [--bundle <vst3>] --out <dir>  (0.12.1: 3-digit + unit + +dB + LUFS formatting)
   bench.py ui-section-consistency [--source <src>] [--pictures <glob>] --out <dir>                 (0.12.1: enforce existing MOVE/section UI standard)
   bench.py ui-text-alignment [--source <src>] [--pictures <glob>] --out <dir>                      (0.12.1: reject off-center or edge-colliding pill labels)
+  bench.py ui-control-readouts [--source <src>] [--pictures <glob>] [--layout <json>] --out <dir>  (0.12.2: require live moving numbers on knobs/sliders)
   bench.py layout [--layout <json>] [--picture <png>] --out <dir>   (0.10.0: reference-free UI geometry & spacing audit)
   bench.py states --spec <states.json> --out <dir>                  (0.10.0: live control-state & meter motion verifier)
   bench.py sweep  --ref <dev> --cand <dev> --param "Name=..." --out <dir>  (0.10.0: multi-point parameter throw sweep)
@@ -57,7 +58,7 @@ sys.path.insert(0, HERE)
 import plots as P
 import blocks as K
 
-VERSION = "0.12.1"
+VERSION = "0.12.2"
 BENCHHOST = os.path.join(HERE, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
 BUSCAPTURE = os.path.join(HERE, "bin", "BusCapture")
 HW_DEVICE = "Universal Audio Thunderbolt"
@@ -1066,7 +1067,7 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] in (
         "ui-resize", "ui-popups", "eq-filter-behavior", "ui-brand-hygiene",
         "ui-spectrum", "ui-waveform", "ui-presets-standard", "ui-chrome-standard",
-        "ui-value-formatting", "ui-section-consistency", "ui-text-alignment",
+        "ui-value-formatting", "ui-section-consistency", "ui-text-alignment", "ui-control-readouts",
     ):
         sys.path.insert(0, os.path.join(HERE, "look")); import ui_standards as US
         fn = {
@@ -1074,7 +1075,7 @@ def main():
             "ui-brand-hygiene": US.main_brand_hygiene, "ui-spectrum": US.main_ui_spectrum, "ui-waveform": US.main_ui_waveform,
             "ui-presets-standard": US.main_ui_presets_standard, "ui-chrome-standard": US.main_ui_chrome_standard,
             "ui-value-formatting": US.main_ui_value_formatting, "ui-section-consistency": US.main_ui_section_consistency,
-            "ui-text-alignment": US.main_ui_text_alignment,
+            "ui-text-alignment": US.main_ui_text_alignment, "ui-control-readouts": US.main_ui_control_readouts,
         }[sys.argv[1]]
         sys.exit(fn(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "doctor":     # Opening-state baseline and per-module audit

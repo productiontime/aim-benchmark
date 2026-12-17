@@ -2,6 +2,14 @@
 
 All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
 
+## [v0.12.2] — 2026-12-17
+
+### Added
+- **Live Control Value Readout Standard (`ui-control-readouts` + `states.py --require_readout` + wired into `gate new`)**
+  - Requires every knob, fader, and dual-thumb slider to expose a live moving numeric readout — either always visible (`ValueCell`/`readout`) or via a live hover/drag value callout bubble (e.g. `20ms`, `-3%`, `20Hz`).
+  - Catches custom `paint()`/`mouseDrag()` controls missing per-control readouts or live hover bubbles, standard JUCE `Slider::NoTextBox` widgets lacking `setPopupDisplayEnabled(true)` or companion value labels, static labels like `"PRE ms"`, and sliders whose displayed number fails to change when moved (`states.py` `require_readout`).
+  - Supports `accepted_numberless_controls` (`--accepted-numberless-control`) when a control is deliberately unnumbered.
+
 ## [v0.12.1] — 2026-12-17
 
 ### Added

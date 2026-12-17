@@ -533,6 +533,108 @@ def test_ui_text_alignment(td):
     print("PASS: ui-text-alignment (edge collision / off-center pill fails; centered + icon pills pass)")
 
 
+def test_ui_control_readouts(td):
+    import numpy as np
+    from PIL import Image
+    sys.path.insert(0, os.path.join(HERE, "look"))
+    import ui_standards as US
+    import states as ST
+
+    # 1. Afterglow-style Paint.inc with norm(HP), norm(LP), norm(DHP), norm(DLP), norm(Pre) (static "PRE ms") and no hover bubble -> FAIL
+    ag_bad = os.path.join(td, "cr_bad")
+    _write_file(
+        os.path.join(ag_bad, "01-frame", "Paint.inc"),
+        """
+        void paint(juce::Graphics& g) override {
+            dial(g, 115, 341, 82, norm(Time), readout(Time));
+            for (int i : {HP, LP}) { g.fillEllipse(norm(i)); }
+            rail(g, 901, 553, 146, norm(DHP), norm(DLP), true);
+            silver(g, 62, 543, norm(Pre));
+            pill(g, {15, 577, 92, 24}, "PRE   ms");
+            text(g, active >= 0 ? readout(active) : "ready");
+        }
+        """,
+    )
+    rb = subprocess.run([PY, BENCH, "ui-control-readouts", "--source", ag_bad, "--out", os.path.join(td, "cr_bad_out")], capture_output=True, text=True)
+    jb = json.load(open(os.path.join(td, "cr_bad_out", "ui-control-readouts.json")))
+    cids = {i.get("control_id") for i in jb["issues"]}
+    assert rb.returncode == 1 and {"HP", "LP", "DHP", "DLP", "Pre"}.issubset(cids), jb
+
+    # 2. Live hover/drag callout bubble added in Paint.inc -> PASS
+    ag_good = os.path.join(td, "cr_good")
+    _write_file(
+        os.path.join(ag_good, "01-frame", "Paint.inc"),
+        """
+        void paint(juce::Graphics& g) override {
+            dial(g, 115, 341, 82, norm(Time), readout(Time));
+            for (int i : {HP, LP}) { g.fillEllipse(norm(i)); }
+            rail(g, 901, 553, 146, norm(DHP), norm(DLP), true);
+            silver(g, 62, 543, norm(Pre));
+            if (hover >= 0 || active >= 0) drawValueBubble(g, readout(active >= 0 ? active : hover));
+        }
+        """,
+    )
+    rg = subprocess.run([PY, BENCH, "ui-control-readouts", "--source", ag_good, "--out", os.path.join(td, "cr_good_out")], capture_output=True, text=True)
+    assert rg.returncode == 0, rg.stdout
+
+    # 3. Standard JUCE Slider::NoTextBox without popup/label/drawText -> FAIL; with setPopupDisplayEnabled -> PASS
+    ntb_bad = os.path.join(td, "ntb_bad")
+    _write_file(os.path.join(ntb_bad, "SilentSlider.h"), "struct SilentSlider : juce::Slider { SilentSlider() { setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0); } };\n")
+    r_nb = subprocess.run([PY, BENCH, "ui-control-readouts", "--source", ntb_bad, "--out", os.path.join(td, "ntb_bad_out")], capture_output=True, text=True)
+    assert r_nb.returncode == 1, r_nb.stdout
+
+    ntb_ok = os.path.join(td, "ntb_ok")
+    _write_file(os.path.join(ntb_ok, "LiveSlider.h"), "struct LiveSlider : juce::Slider { LiveSlider() { setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0); setPopupDisplayEnabled(true, true, this); } };\n")
+    r_no = subprocess.run([PY, BENCH, "ui-control-readouts", "--source", ntb_ok, "--out", os.path.join(td, "ntb_ok_out")], capture_output=True, text=True)
+    assert r_no.returncode == 0, r_no.stdout
+
+    # 4. Signed-off accepted_numberless_controls suppresses cleanly
+    res_acc = US.audit_ui_control_readouts(os.path.join(td, "cr_acc_out"), source_dir=ag_bad, accepted_numberless_controls=["HP|LP|DHP|DLP|Pre"])
+    assert res_acc["pass"], res_acc
+
+    # 5. states.py require_readout=True catches missing & non-changing readouts and passes moving numbers
+    f0 = np.full((120, 120, 3), 24, dtype=np.uint8)
+    f0[40:80, 40:80] = [90, 90, 100]
+    f1 = np.full((120, 120, 3), 24, dtype=np.uint8)
+    f1[40:80, 40:80] = [180, 180, 210]
+    p0, p1 = os.path.join(td, "st_f0.png"), os.path.join(td, "st_f1.png")
+    Image.fromarray(f0).save(p0)
+    Image.fromarray(f1).save(p1)
+
+    res_none = ST.check_states({
+        "require_readout": True,
+        "controls": [{"id": "pre", "kind": "knob", "box": [35, 35, 50, 50], "frames": [
+            {"label": "0%", "image": p0, "ocr": {"texts": [{"text": "PRE ms", "x": 40, "y": 90, "w": 40, "h": 12}]}},
+            {"label": "100%", "image": p1, "ocr": {"texts": [{"text": "PRE ms", "x": 40, "y": 90, "w": 40, "h": 12}]}},
+        ]}],
+    }, os.path.join(td, "st_none_out"))
+    assert not res_none["pass"] and "missing visible numeric readout" in res_none["results"][0]["reason"], res_none
+
+    res_static = ST.check_states({
+        "require_readout": True,
+        "controls": [{"id": "pre", "kind": "knob", "box": [35, 35, 50, 50], "frames": [
+            {"label": "0%", "image": p0, "ocr": {"texts": [{"text": "20ms", "x": 42, "y": 20, "w": 36, "h": 14}]}},
+            {"label": "100%", "image": p1, "ocr": {"texts": [{"text": "20ms", "x": 42, "y": 20, "w": 36, "h": 14}]}},
+        ]}],
+    }, os.path.join(td, "st_static_out"))
+    assert not res_static["pass"] and "did not change" in res_static["results"][0]["reason"], res_static
+
+    res_live = ST.check_states({
+        "require_readout": True,
+        "controls": [{"id": "pre", "kind": "knob", "box": [35, 35, 50, 50], "frames": [
+            {"label": "0%", "image": p0, "ocr": {"texts": [{"text": "20ms", "x": 42, "y": 20, "w": 36, "h": 14}]}},
+            {"label": "100%", "image": p1, "ocr": {"texts": [{"text": "85ms", "x": 42, "y": 20, "w": 36, "h": 14}]}},
+        ]}],
+    }, os.path.join(td, "st_live_out"))
+    assert res_live["pass"] and res_live["results"][0]["readout_start"] == ["20ms"] and res_live["results"][0]["readout_end"] == ["85ms"], res_live
+
+    # 6. gate new includes ui-control-readouts
+    req = os.path.join(td, "REQ_cr.json")
+    subprocess.run([PY, BENCH, "gate", "new", "--product", "TestCR", "--profile", "general", "--out", req], check=True, capture_output=True)
+    assert any(x.get("kind") == "ui-control-readouts" for x in json.load(open(req))["requirements"])
+    print("PASS: ui-control-readouts + states.py live moving-number verification")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_doctor_builtins(td)
@@ -543,6 +645,7 @@ def main():
         test_thdn_no_duplicate_and_paired_compare(td)
         test_eq_visual_button_false_positive_fix(td)
         test_ui_text_alignment(td)
+        test_ui_control_readouts(td)
     print("ALL PASS")
 
 
