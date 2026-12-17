@@ -1,25 +1,25 @@
 # AIM Benchmark
 
-AIM Benchmark is an audio plug-in QA toolkit for developers and AI-assisted build workflows. It runs repeatable audio and interface checks and writes reports that people, build scripts, and coding agents can review.
+AIM Benchmark (`v0.12.1`) is an audio plug-in QA toolkit for developers and AI-assisted build workflows. It runs repeatable audio and interface checks and writes reports that people, build scripts, and coding agents can review. See [CHANGELOG.md](CHANGELOG.md) and [Releases](../../releases) for version history and fixes.
 
-- **Audio baseline** checks opening gain, frequency response, harmonics, noise, and DC offset.
-- **Limiter stress** compares distortion, intermodulation, and true-peak overshoot at stepped input levels.
-- **VST3 measurement** hosts plug-ins offline and compares the same test signals across a candidate and reference.
-- **Interface review** checks layout manifests for overlap, clipping, alignment, and hit targets. Source checks cover selected JUCE resize, EQ interaction, analyzer, and preset workflows.
+- **Audio baseline (`doctor`)** checks opening gain, frequency response, harmonics, noise, and DC offset.
+- **Limiter stress (`limiter-stress`)** compares distortion, intermodulation, and true-peak overshoot at stepped input levels.
+- **VST3 measurement (`run`)** hosts plug-ins offline and compares the same test signals across a candidate and reference (with deterministic `thdn_levels` and occurrence-paired comparison).
+- **Number formatting (`ui-value-formatting` + `blocks/DaneNumbers.h`)** enforces ~3 significant digits, real units (`Hz`/`kHz`, `+dB`/`-dB`, `ms`/`s`, `LUFS`, `%`, `:1`), no `-0.0`, and automatic protection for musical note-division scales (`1/64`…`1`).
+- **Interface & alignment reviews (`layout`, `ui-text`, `ui-text-alignment`, `ui-section-consistency`, `eq-filter-behavior`, `ui-presets-standard`)** check layout manifests, pill/button text centering, section consistency, Low/High Cut curve behavior, and in-plug-in Preset Save dialogs.
 - **Reports** include structured JSON, Markdown, plots, and offline HTML where supported.
 
-## Preset save checks
+## Quick checks
 
-Run the source audit on a JUCE plug-in project:
+Run UI, number-formatting, alignment, or source audits on a JUCE plug-in project:
 
 ```powershell
 .\aim-bench.cmd ui-presets-standard --source "C:\Path\To\PluginSource" --require-folder-picker --out .\reports\presets
+.\aim-bench.cmd ui-value-formatting --source "C:\Path\To\PluginSource" --bundle "C:\Path\To\MyPlugin.vst3" --out .\reports\numbers
+.\aim-bench.cmd ui-text-alignment --source "C:\Path\To\PluginSource" --pictures ".\snaps\*.png" --out .\reports\alignment
 ```
 
-The audit looks for an in-plug-in Save dialog, explicit overwrite confirmation,
-feedback after a successful write, and active-preset state on the processor.
-The strict folder check is enabled by default in new gate profiles. The audit
-uses source patterns, so use its findings to guide a manual check in the plug-in.
+You can drop [`app/blocks/DaneNumbers.h`](app/blocks/DaneNumbers.h) (`dane::TidyFloat`) straight into JUCE parameter definitions to satisfy the DAW/UI number rules without changing parameter IDs, ranges, or sound.
 
 ## Windows x64 preview
 
@@ -36,11 +36,11 @@ Read the Markdown report first. JSON is available for automation. A reported fai
 
 ## Platform support
 
-This preview covers the core Windows VST3 and file-based checks. Apple Audio Units and BusCapture hardware loopback require macOS. The legacy macOS screenshot tools, external plug-in validator, and internal agent integrations have no Windows support in this preview. For comparisons using music, pass your own WAV with `--music`.
+The cross-platform suite covers offline VST3 hosting, `doctor`, `limiter-stress`, `layout`, source/parameter/UI audits, and Python regression checks (`tests_012.py`). Apple Audio Units, `ImgTool` Vision OCR, and `BusCapture` hardware loopback require macOS. For comparisons using music, pass your own WAV with `--music`.
 
 ## Building the native host
 
-From the `app` directory, use CMake and the Visual Studio C++ toolchain with a JUCE 8.0.12 checkout:
+From the `app` directory, use CMake and the Visual Studio C++ toolchain (or Xcode/Ninja on macOS) with a JUCE 8 checkout:
 
 ```powershell
 cmake -S host -B build -A x64 "-DJUCE_DIR=C:\Path\To\JUCE"

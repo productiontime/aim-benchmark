@@ -15,8 +15,11 @@ Nothing is hidden behind one music null: every number is compared and every gap 
   bench.py ui-brand-hygiene [--source <src>] [--pictures <glob>] --out <dir>     (0.11.0: brand leak & icon approval check)
   bench.py ui-spectrum [--source <src>] [--pictures <glob>] --out <dir>          (0.11.0: smooth Pro-Q 3 spectrum check)
   bench.py ui-waveform [--source <src>] [--pictures <glob>] --out <dir>          (0.11.0: crisp kick waveform & scope check)
-  bench.py ui-presets-standard [--source <src>] --out <dir>                       (0.11.0: MBS preset bar + section presets standard)
+  bench.py ui-presets-standard [--source <src>] --out <dir>                       (0.11.0/0.12.0: MBS preset bar + Save UX + section presets)
   bench.py ui-chrome-standard [--source <src>] --out <dir>                        (0.11.0: gear, version, hover help, 50% GUI size check)
+  bench.py ui-value-formatting [--source <src>] [--pictures <glob>] [--bundle <vst3>] --out <dir>  (0.12.1: 3-digit + unit + +dB + LUFS formatting)
+  bench.py ui-section-consistency [--source <src>] [--pictures <glob>] --out <dir>                 (0.12.1: enforce existing MOVE/section UI standard)
+  bench.py ui-text-alignment [--source <src>] [--pictures <glob>] --out <dir>                      (0.12.1: reject off-center or edge-colliding pill labels)
   bench.py layout [--layout <json>] [--picture <png>] --out <dir>   (0.10.0: reference-free UI geometry & spacing audit)
   bench.py states --spec <states.json> --out <dir>                  (0.10.0: live control-state & meter motion verifier)
   bench.py sweep  --ref <dev> --cand <dev> --param "Name=..." --out <dir>  (0.10.0: multi-point parameter throw sweep)
@@ -54,7 +57,7 @@ sys.path.insert(0, HERE)
 import plots as P
 import blocks as K
 
-VERSION = "0.12.0"
+VERSION = "0.12.1"
 BENCHHOST = os.path.join(HERE, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
 BUSCAPTURE = os.path.join(HERE, "bin", "BusCapture")
 HW_DEVICE = "Universal Audio Thunderbolt"
@@ -697,11 +700,21 @@ def flatten(R):
                 ("interaction.loud_R_moves_quiet_L", x["loudR_moves_L_db"], "dB", None), ("interaction.loud_R_turns_quiet_L", x["loudR_moves_L_deg"], "deg", None)]
     return out
 
+def _indexed_flatten(R):
+    counts = {}
+    out = []
+    for k, v, u, f in flatten(R):
+        occ = counts.get(k, 0)
+        counts[k] = occ + 1
+        ik = k if occ == 0 else f"{k}#{occ}"
+        out.append((ik, k, v, u, f))
+    return out
+
 def compare(Rr, Rc, cfg, spread=None):
-    th = cfg["threshold"]; out = []; skipped = 0; fr = {k: (v, u, f) for k, v, u, f in flatten(Rr)}
-    for k, vc, u, fc in flatten(Rc):
-        if k not in fr: continue
-        vr, _, frr = fr[k]
+    th = cfg["threshold"]; out = []; skipped = 0; fr = {ik: (v, u, f) for ik, k, v, u, f in _indexed_flatten(Rr)}
+    for ik, k, vc, u, fc in _indexed_flatten(Rc):
+        if ik not in fr: continue
+        vr, _, frr = fr[ik]
         if vr is None and vc is None: continue
         note = ""
         if u == "dBc":
@@ -713,7 +726,7 @@ def compare(Rr, Rc, cfg, spread=None):
             out.append(dict(key=k, ref=vr, cand=vc, diff=None, unit=u, note="only one side has a value")); continue
         d = vc - vr
         if u == "deg": d = (d + 180) % 360 - 180
-        sp = (spread or {}).get(k, 0.0) or 0.0
+        sp = (spread or {}).get(ik, (spread or {}).get(k, 0.0)) or 0.0
         lim = {"dB": th, "dBc": th, "deg": cfg["deg_threshold"], "ms": cfg["gd_threshold_ms"], "samples": 0.5}.get(u, th) + sp
         if u == "ms_rel": bad = abs(d) > max(0.2 * abs(vr), 0.5)
         else: bad = abs(d) > lim
@@ -733,8 +746,9 @@ def compare(Rr, Rc, cfg, spread=None):
     return out, skipped
 
 def spread_from_takes(R1, R2):
-    a = {k: v for k, v, u, f in flatten(R1)}; b = {k: v for k, v, u, f in flatten(R2)}
-    return {k: abs(a[k] - b[k]) for k in a if k in b and a[k] is not None and b[k] is not None}
+    a = {ik: v for ik, _, v, _, _ in _indexed_flatten(R1)}
+    b = {ik: v for ik, _, v, _, _ in _indexed_flatten(R2)}
+    return {ik: abs(a[ik] - b[ik]) for ik in a if ik in b and a[ik] is not None and b[ik] is not None}
 
 # ------------------------------------------------------------------ plots
 def make_plots(out, res, names, cfg):
@@ -865,7 +879,7 @@ class Log:
     def __call__(s, m): line = time.strftime("%H:%M:%S ") + m; print(line, flush=True); s.f.write(line + "\n"); s.f.flush()
 
 def default_cfg(a, rate):
-    return dict(rate=rate, sweep_levels=a.sweep_levels, freqs=a.freqs, levels=a.levels, thdn_levels=list(range(-40, 0, 3)) + [-1],
+    return dict(rate=rate, sweep_levels=a.sweep_levels, freqs=a.freqs, levels=a.levels, thdn_levels=list(dict.fromkeys(list(range(-40, 0, 3)) + [-1])),
                 imd_levels=a.imd_levels, mt_levels=a.mt_levels, step_levels=a.step_levels, xt_level=-12, settle=a.settle, music=a.music,
                 music_seconds=a.music_seconds, music_peak=a.music_peak, threshold=a.threshold, deg_threshold=a.deg_threshold,
                 gd_threshold_ms=a.gd_threshold_ms, null_gap=a.null_gap, min_dbc=a.min_dbc, level_offset_db=0.0)
@@ -1052,12 +1066,15 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] in (
         "ui-resize", "ui-popups", "eq-filter-behavior", "ui-brand-hygiene",
         "ui-spectrum", "ui-waveform", "ui-presets-standard", "ui-chrome-standard",
+        "ui-value-formatting", "ui-section-consistency", "ui-text-alignment",
     ):
         sys.path.insert(0, os.path.join(HERE, "look")); import ui_standards as US
         fn = {
             "ui-resize": US.main_ui_resize, "ui-popups": US.main_ui_popups, "eq-filter-behavior": US.main_eq_filter,
             "ui-brand-hygiene": US.main_brand_hygiene, "ui-spectrum": US.main_ui_spectrum, "ui-waveform": US.main_ui_waveform,
             "ui-presets-standard": US.main_ui_presets_standard, "ui-chrome-standard": US.main_ui_chrome_standard,
+            "ui-value-formatting": US.main_ui_value_formatting, "ui-section-consistency": US.main_ui_section_consistency,
+            "ui-text-alignment": US.main_ui_text_alignment,
         }[sys.argv[1]]
         sys.exit(fn(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "doctor":     # Opening-state baseline and per-module audit

@@ -39,7 +39,9 @@ Kinds:
   ui-motion     verify live control-state & meter motion (0.10.0): optional "make", "spec" (or inline "layout"+"controls"),
                 "scale", "check_bleed". Writes states-sheet.png.
   params-hygiene   check exposed DAW parameters via BenchHost list: rejects generic names (Parameter, Knob 1...),
-                duplicate parameter names, empty text, or non-changing scales. Accepts "accepted" regex list.
+                duplicate parameter names, empty text, or non-changing scales. Set "check_readout": true (default in
+                gate new) to also enforce 3-digit + unit + +dB readout rules via check_param_readout; supports
+                "accepted" and "accepted_hardware_dials" regex lists.
   state-roundtrip  save plugin state via BenchHost save-state, reload on a fresh instance with --state, and confirm
                 audio matches direct parameter setup within "max_db" (default -120 dB).
   ui-resize        (0.11.0) reject non-uniform AffineTransform::scale(sx, sy), missing aspect lock on scaled editors,
@@ -54,12 +56,18 @@ Kinds:
                 and verify Pro-Q 3-smooth curve quality.
   ui-waveform      (0.11.0) reject coarse waveform ring buffers (< 1024 pts) and uncurved strokes; reference
                 stimulus = 0.11.0/signals/ref-kick-lonlioni-04.wav & visual-refs/waveform-good-kick04-*.png.
-  ui-presets-standard  (0.11.0 / 0.12.0) preset browser & Preset Save UX standard (Factory/User tiers,
+  ui-presets-standard  (0.11.0 / 0.12.0) Master Bus Sauce preset bar & Preset Save UX standard (Factory/User tiers,
                 in-window NameBox Save Preset dialog on every Save with Folder picker + Replace guard,
                 no native OS save sheets, ~1.4 s SAVED flash with checked writes, Processor-level state +
                 tab-switch hygiene, User Default, Copy/Paste, Init, Folder/Delete, plus section/tab presets).
-  ui-chrome-standard   (0.11.0) plug-in settings standard (Gear menu, JucePlugin_VersionString, TooltipWindow hover
+  ui-chrome-standard   (0.11.0) Dane Audio chrome standard (Gear menu, JucePlugin_VersionString, TooltipWindow hover
                 help toggle, GUI size choices down to 50%, small-screen startup clamp, corner resizer).
+  ui-value-formatting  (0.12.0) reject unrounded floating-point UI text and parameter readouts (0.975066%, 6.94462%,
+                excessive dB/ms/Hz/BPM/s decimals), enforcing 3-digit + unit + +dB readouts across source/OCR/BenchHost
+                scales (see blocks/DaneNumbers.h). Supports "accepted" and "accepted_hardware_dials".
+  ui-section-consistency  (0.12.0) require newly added sections/panels (especially MOVE boxes across RANDOM/PATTERN/
+                HUMAN/PUSH) to reuse the plugin's existing canonical UI standard or prompt Dane before deviating.
+  ui-text-alignment  (0.12.0) reject off-center or edge-colliding button/pill labels in UI screenshots (wired into ui-text too).
 A check that cannot run counts as FAIL when required (never as a pass). GATE PASS = every required check passed.
 Each run writes GATE.md + gate.json and a RECEIPT in <AIM Benchmark>/gate-receipts/<product>/<build hash>.json.
 `verify` (for install scripts): the bundle's hash has a PASS receipt, made with today's REQUIREMENTS.json (same sha256),
@@ -67,7 +75,7 @@ its evidence files are unchanged, and the cheap checks (params-order, source-tex
 Honest limit: a receipt is a file; an agent could forge one by hand. `verify` re-hashing the evidence and re-running the
 cheap checks makes that much harder, and gate-log.jsonl keeps every run in order.
 """
-import argparse, fnmatch, glob, hashlib, json, os, re, shlex, subprocess, sys, time
+import argparse, fnmatch, glob, hashlib, json, os, re, shlex, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__)); AIM_VER_DIR = os.path.dirname(HERE); AIM = os.path.dirname(AIM_VER_DIR)
 RECEIPTS = os.path.join(AIM, "gate-receipts"); IMGTOOL = os.path.join(AIM_VER_DIR, "bin", "ImgTool")
@@ -199,6 +207,12 @@ def k_ui_text(R, c, d):
                 a, b = single[i], single[j]; ix = max(0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])); iy = max(0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
                 if (ix * iy > 0.4 * min(a[2] * a[3], b[2] * b[3]) and iy > 0.5 * min(a[3], b[3])) or (iy > 0.65 * min(a[3], b[3]) and ix > 2.5 and ix * iy > 0.15 * min(a[2] * a[3], b[2] * b[3])):
                     bad.append(f"{name}: text over text: '{a[4][:30]}' / '{b[4][:30]}'"); crops.append((p, dict(x=min(a[0], b[0]), y=min(a[1], b[1]), w=max(a[0] + a[2], b[0] + b[2]) - min(a[0], b[0]), h=max(a[1] + a[3], b[1] + b[3]) - min(a[1], b[1]), text=a[4])))
+        if c.get("check_button_alignment", True):
+            sys.path.insert(0, os.path.join(AIM_VER_DIR, "look"))
+            import ui_standards as US
+            for _, msg, box in US.check_button_text_alignment(p, ocr_data=o):
+                bad.append(msg)
+                crops.append((p, box))
     acc = [(re.compile(x["match"]), x.get("why", "")) for x in c.get("accepted", [])]
     accepted = [f for f in bad if any(rx.search(f) for rx, _ in acc)]; bad = [f for f in bad if f not in accepted]
     if crops: contact_sheet(crops[:40], os.path.join(d, "findings.png"))
@@ -347,6 +361,11 @@ def k_params_hygiene(R, c, d):
     if not params: return False, "no exposed parameters found", [], [out_txt]
     bad = []; seen = {}
     acc = [re.compile(x["match"]) for x in c.get("accepted", [])]
+    hw_rxs = [re.compile(x["match"] if isinstance(x, dict) else str(x), re.I) for x in c.get("accepted_hardware_dials", [])]
+    enforce_readout = bool(c.get("check_readout", False))
+    readout_notes = []
+    sys.path.insert(0, os.path.join(AIM_VER_DIR, "look"))
+    import ui_standards as US
     for p in params:
         nm = str(p.get("name", "")).strip()
         idx = p.get("index", "?")
@@ -362,8 +381,37 @@ def k_params_hygiene(R, c, d):
             bad.append(f"param #{idx} '{nm}': empty display text across 0..1 scale")
         elif sc and p.get("steps", 0) != 1 and len(set(str(x).strip() for x in sc)) <= 1:
             bad.append(f"param #{idx} '{nm}': constant display text across 0..1 ({sc[0]})")
+        lab = str(p.get("label", "")).strip()
+        is_hw = bool(hw_rxs and any(rx.search(nm) for rx in hw_rxs))
+        noted_this_param = False
+        for val_txt in sc:
+            raw_txt = str(val_txt)
+            if enforce_readout:
+                if is_hw:
+                    break
+                reasons = US.check_param_readout(nm, raw_txt, lab, scale=sc)
+                if reasons:
+                    bad.append(f"param #{idx} '{nm}': readout '{raw_txt}' ({reasons[0]}) — see blocks/DaneNumbers.h")
+                    break
+            else:
+                joined = f"{raw_txt.strip()} {lab}".strip() if (lab and re.fullmatch(r"[+-]?\d+(?:\.\d+)?", raw_txt.strip()) and not raw_txt.strip().lower().endswith(lab.lower())) else raw_txt
+                reasons = US.check_display_value_precision(joined)
+                if reasons:
+                    bad.append(f"param #{idx} '{nm}': unrounded scale value '{raw_txt}' ({reasons[0]})")
+                    break
+                if not is_hw and not noted_this_param:
+                    r_full = US.check_param_readout(nm, raw_txt, lab, scale=sc)
+                    if r_full:
+                        readout_notes.append(f"param #{idx} '{nm}': readout '{raw_txt}' ({r_full[0]})")
+                        noted_this_param = True
     bad = [b for b in bad if not any(rx.search(b) for rx in acc)]
-    return not bad, f"{len(params)} parameters checked, {len(bad)} hygiene findings", bad[:25], [out_txt]
+    ev = [out_txt]
+    if readout_notes and not enforce_readout:
+        notes_p = os.path.join(d, "readout-notes.txt")
+        open(notes_p, "w").write("\n".join(readout_notes) + "\n")
+        ev.append(notes_p)
+    note_sfx = f" (+{len(readout_notes)} readout notes; set check_readout:true to enforce)" if (readout_notes and not enforce_readout) else ""
+    return not bad, f"{len(params)} parameters checked, {len(bad)} hygiene findings{note_sfx}", bad[:25], ev
 
 def k_state_roundtrip(R, c, d):
     import math, numpy as np
@@ -440,7 +488,7 @@ def k_eq_filter_behavior(R, c, d):
     src = subst(c.get("source", "{build.source}"), R, {"out": d}) or None
     bnd = subst(c.get("bundle", "{build.bundle}"), R, {"out": d}) if (c.get("eq_config") and (c.get("bundle") or R["build"].get("bundles"))) else None
     pics = _opt_pictures(R, c, d)
-    res = US.audit_eq_filter_behavior(d, source_dir=src, bundle=bnd, eq_config=c.get("eq_config"), require_eq=bool(c.get("require_eq", False)), accepted=c.get("accepted"), pictures=pics)
+    res = US.audit_eq_filter_behavior(d, source_dir=src, bundle=bnd, eq_config=c.get("eq_config"), require_eq=bool(c.get("require_eq", False)), accepted=c.get("accepted"), pictures=pics, eq_rect=c.get("eq_rect"))
     bad = [iss["msg"] for iss in res["issues"] if iss["severity"] == "error"]
     return res["pass"], f"{res['summary_note']}; {res['errors']} errors", bad[:20], [os.path.join(d, "eq-filter-behavior.json"), os.path.join(d, "EQ-FILTER-BEHAVIOR.md")]
 
@@ -495,6 +543,41 @@ def k_ui_chrome_standard(R, c, d):
     res = US.audit_ui_chrome_standard(d, source_dir=src, accepted=c.get("accepted"))
     bad = [iss["msg"] for iss in res["issues"] if iss["severity"] == "error"]
     return res["pass"], f"{res['errors']} errors", bad[:20], [os.path.join(d, "ui-chrome-standard.json"), os.path.join(d, "UI-CHROME-STANDARD.md")]
+
+def k_ui_value_formatting(R, c, d):
+    sys.path.insert(0, os.path.join(AIM_VER_DIR, "look"))
+    import ui_standards as US
+    src = subst(c.get("source", "{build.source}"), R, {"out": d}) or None
+    pics = _opt_pictures(R, c, d)
+    bundle = subst(c.get("bundle", "{build.bundle}"), R, {"out": d}) or None
+    res = US.audit_ui_value_formatting(
+        d,
+        source_dir=src,
+        pictures=pics,
+        bundle=bundle,
+        accepted=c.get("accepted"),
+        accepted_hardware_dials=c.get("accepted_hardware_dials"),
+    )
+    bad = [iss["msg"] for iss in res["issues"] if iss["severity"] == "error"]
+    return res["pass"], f"{res['errors']} errors", bad[:20], [os.path.join(d, "ui-value-formatting.json"), os.path.join(d, "UI-VALUE-FORMATTING.md")]
+
+def k_ui_section_consistency(R, c, d):
+    sys.path.insert(0, os.path.join(AIM_VER_DIR, "look"))
+    import ui_standards as US
+    src = subst(c.get("source", "{build.source}"), R, {"out": d}) or None
+    pics = _opt_pictures(R, c, d)
+    res = US.audit_ui_section_consistency(d, source_dir=src, pictures=pics, accepted_deviations=c.get("accepted_deviations"), accepted=c.get("accepted"))
+    bad = [iss["msg"] for iss in res["issues"] if iss["severity"] == "error"]
+    return res["pass"], f"{res['errors']} errors ({len(res.get('move_panels_found', []))} MOVE panels)", bad[:20], [os.path.join(d, "ui-section-consistency.json"), os.path.join(d, "UI-SECTION-CONSISTENCY.md")]
+
+def k_ui_text_alignment(R, c, d):
+    sys.path.insert(0, os.path.join(AIM_VER_DIR, "look"))
+    import ui_standards as US
+    src = subst(c.get("source", "{build.source}"), R, {"out": d}) or None
+    pics = _opt_pictures(R, c, d)
+    res = US.audit_ui_text_alignment(d, source_dir=src, pictures=pics, accepted=c.get("accepted"))
+    bad = [iss["msg"] for iss in res["issues"] if iss["severity"] == "error"]
+    return res["pass"], f"{res['errors']} errors, {res.get('warnings', 0)} warnings", bad[:20], [os.path.join(d, "ui-text-alignment.json"), os.path.join(d, "UI-TEXT-ALIGNMENT.md")]
 
 def k_audio_baseline(R, c, d):
     sys.path.insert(0, AIM_VER_DIR)
@@ -562,6 +645,9 @@ def run_gate(a):
             elif k == "ui-waveform": res = k_ui_waveform(R, c, d)
             elif k == "ui-presets-standard": res = k_ui_presets_standard(R, c, d)
             elif k == "ui-chrome-standard": res = k_ui_chrome_standard(R, c, d)
+            elif k == "ui-value-formatting": res = k_ui_value_formatting(R, c, d)
+            elif k == "ui-section-consistency": res = k_ui_section_consistency(R, c, d)
+            elif k == "ui-text-alignment": res = k_ui_text_alignment(R, c, d)
             elif k == "audio-baseline": res = k_audio_baseline(R, c, d)
             else: res = (False, f"unknown kind {k}", [], [])
         except Exception as e: res = (False, f"could not run: {e}"[:200], [], [])
@@ -604,14 +690,16 @@ def verify(a):
         for p, h in c["evidence"].items():
             if not os.path.exists(p) or sha_file(p) != h: return no(f"evidence changed or missing: {p}")
     for c in R["requirements"]:                    # cheap checks again, now
-        if c["kind"] in ("params-order", "source-text", "params-hygiene", "ui-resize", "ui-popups", "eq-filter-behavior", "ui-brand-hygiene", "ui-spectrum", "ui-waveform", "ui-presets-standard", "ui-chrome-standard"):
-            d = os.path.join("/private/tmp", f"aim-gate-verify-{os.getpid()}", c["id"]); os.makedirs(d, exist_ok=True)
+        if c["kind"] in ("params-order", "source-text", "params-hygiene", "ui-resize", "ui-popups", "eq-filter-behavior", "ui-brand-hygiene", "ui-spectrum", "ui-waveform", "ui-presets-standard", "ui-chrome-standard", "ui-value-formatting", "ui-section-consistency", "ui-text-alignment"):
+            d = os.path.join(tempfile.gettempdir(), f"aim-gate-verify-{os.getpid()}", c["id"]); os.makedirs(d, exist_ok=True)
             fn = {
                 "params-order": k_params, "source-text": k_source_text, "params-hygiene": k_params_hygiene,
                 "ui-resize": k_ui_resize, "ui-popups": k_ui_popups,
                 "eq-filter-behavior": k_eq_filter_behavior, "ui-brand-hygiene": k_ui_brand_hygiene,
                 "ui-spectrum": k_ui_spectrum, "ui-waveform": k_ui_waveform,
                 "ui-presets-standard": k_ui_presets_standard, "ui-chrome-standard": k_ui_chrome_standard,
+                "ui-value-formatting": k_ui_value_formatting, "ui-section-consistency": k_ui_section_consistency,
+                "ui-text-alignment": k_ui_text_alignment,
             }[c["kind"]]
             ok, summary, _, _ = fn(R, c, d)
             if not ok and c.get("required", True): return no(f"{c['id']} fails now: {summary}")
@@ -644,8 +732,10 @@ def new(a):
         {"id": "ui-resize", "asks": ["vector resize", "start small"], "what": "UI scales cleanly without stretch, starts compact clamped to screen userArea (down to 50%), and offers corner resizer", "kind": "ui-resize"},
         {"id": "ui-popups", "asks": ["popup menus"], "what": "Popup menus anchor beside clicked control and use plugin theme LookAndFeel", "kind": "ui-popups"},
         {"id": "ui-brand-hygiene", "asks": ["branding"], "what": "No leaked reference brand names; unapproved graphic icons flagged for Dane sign-off", "kind": "ui-brand-hygiene", "accepted_icons": []},
-        {"id": "ui-presets-standard", "asks": ["preset box", "section presets", "save preset dialog", "saved flash"], "what": "Factory/User preset menu + always-open themed NameBox Save Preset dialog (Folder picker, Replace guard, SAVED flash, Processor-level state, tab-reset hygiene, User Default/Copy/Paste/Init/Folder + section presets)", "kind": "ui-presets-standard", "require_folder_picker": True},
+        {"id": "ui-presets-standard", "asks": ["preset box", "section presets", "save preset dialog", "saved flash", "folder carries section"], "what": "Factory/User preset menu (Folder carries section <Category>/<SECTION>/<name>) + always-open themed NameBox Save Preset dialog (Folder picker, Replace guard, SAVED flash, Processor-level state, tab-reset hygiene, User Default/Copy/Paste/Init/Folder + section presets)", "kind": "ui-presets-standard", "require_folder_picker": True},
         {"id": "ui-chrome-standard", "asks": ["gear menu", "hover help", "gui size"], "what": "Gear menu with visible version, TooltipWindow hover-help toggle, and 50%-150% GUI size selector", "kind": "ui-chrome-standard"},
+        {"id": "ui-value-formatting", "asks": ["rounded numbers", "value formatting", "decimal rounding", "number rules"], "what": "All UI readouts and parameter strings follow 3-digit + unit + +dB rules (no raw floats like 0.975066%; see blocks/DaneNumbers.h)", "kind": "ui-value-formatting", "accepted_hardware_dials": []},
+        {"id": "ui-section-consistency", "asks": ["section consistency", "move standard", "reuse existing pattern"], "what": "New sections reuse the plugin's existing canonical UI standard (MOVE triggers/rates/steps across RANDOM/PATTERN/HUMAN/PUSH) unless Dane approves a deviation", "kind": "ui-section-consistency", "accepted_deviations": []},
     ]
     if prof in ("compressor", "eq"):
         reqs.append({"id": "eq-filter-behavior", "asks": ["low cut high cut"], "what": "Low Cut / High Cut bands bend via Q resonance on vertical drag and support slopes", "kind": "eq-filter-behavior", "require_eq": prof == "eq"})
@@ -655,11 +745,12 @@ def new(a):
     if lay:
         reqs.append({"id": "layout-geometry", "asks": ["layout geometry"], "what": "Zero clipping, overlaps, or resize breaks in UI layout", "kind": "layout-geometry", "layout": lay})
     if pics:
-        reqs.append({"id": "ui-text", "asks": ["text clarity"], "what": "No mojibake, truncated labels, or overlapping text in screenshots", "kind": "ui-text", "pictures": pics})
+        reqs.append({"id": "ui-text", "asks": ["text clarity", "button alignment"], "what": "No mojibake, truncated labels, overlapping text, or off-center/edge-colliding pill labels in screenshots", "kind": "ui-text", "pictures": pics})
+        reqs.append({"id": "ui-text-alignment", "asks": ["button text centered", "pill centering"], "what": "Pill and button labels stay centered with balanced padding and no border collisions", "kind": "ui-text-alignment", "pictures": pics})
     reqs += [
         {"id": "source-text", "asks": ["NOT WORKING YET"], "what": "No mojibake or banned words in any text", "kind": "source-text", "banned": ["NOT WORKING YET", "coming soon"]},
-        {"id": "params-hygiene", "asks": ["parameter hygiene"], "what": "All exposed DAW parameters have unique non-generic names and live scales", "kind": "params-hygiene"},
-        {"id": "audio-baseline", "asks": ["audio baseline", "unity gain", "no hidden boost or harmonics"], "what": "Fresh plugin opens at 0 dB unity, flat response, zero unintended harmonics/noise", "kind": "audio-baseline", "mode": "clean-init"},
+        {"id": "params-hygiene", "asks": ["parameter hygiene", "number rules"], "what": "All exposed DAW parameters have unique non-generic names, live scales, and clean 3-digit + unit + +dB readouts", "kind": "params-hygiene", "check_readout": True, "accepted_hardware_dials": []},
+        {"id": "audio-baseline", "asks": ["plugin doctor baseline", "unity gain", "no hidden boost or harmonics"], "what": "Fresh plugin opens at 0 dB unity, flat response, zero unintended harmonics/noise (Plugin Doctor baseline)", "kind": "audio-baseline", "mode": "clean-init"},
         {"id": "state-roundtrip", "asks": ["state recall"], "what": "Binary preset/session state recalls cleanly across fresh instances", "kind": "state-roundtrip"},
         {"id": "validate-5", "asks": [], "what": "Loads, plays, unloads in a host", "kind": "validate", "strictness": 5},
     ]

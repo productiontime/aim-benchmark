@@ -175,11 +175,374 @@ def test_preset_save_ux_standard(td):
     print("PASS: Preset Save UX Standard (all 9 pass/fail/warn checks verified)")
 
 
+def test_ui_value_formatting(td):
+    sys.path.insert(0, os.path.join(HERE, "look"))
+    import ui_standards as US
+
+    # Precision parser unit tests
+    for bad_txt in ("0.975066%", "6.94462%", "-3.4829 dB", "12.8473 ms", "109.842 Hz", "120.45 BPM", "0.250 s"):
+        assert US.check_display_value_precision(bad_txt), f"Expected precision violation for {bad_txt}"
+    for ok_txt in ("9%", "0%", "13%", "100%", "-3.5 dB", "+2 dB", "0.25 ms", "1.50 ms", "0.25 s", "Q: 0.71", "v1.8.4.1"):
+        assert not US.check_display_value_precision(ok_txt), f"Unexpected precision violation for {ok_txt}: {US.check_display_value_precision(ok_txt)}"
+
+    # 2026-12-17 Dane-approved number rules (research/number-standards 2026-12-17/BEFORE-AFTER.md): every "before" fails,
+    # every "after" passes.
+    before = [("Limiter Plateau Attack", "16.1364 ms"), ("Easy Compression Release", "1347 ms"), ("BriVerb Decay", "14.36 s"),
+              ("Compressor attack ms", "400.01"), ("Compressor ratio", "20.80"), ("OTT-MASTER Depth", "2.00 %"), ("British Amount", "60.00"),
+              ("Band 1 Freq", "6049.2Hz"), ("Band 1 Freq", "49.59Hz"), ("Band 1 Gain", "+6.00dB"), ("Band 1 Q", "9.146"),
+              ("Band 1 Slope/Shape", "0.4000000"), ("Saturation EQ 1 Frequency", "1674.50"), ("Room Gate Release", "1147 ms"),
+              ("Attack", "11.80"), ("Threshold", "-0.00"), ("Stressor ONE Input", "-24.0000000"), ("Resonance A HiPass", "391.281 Hz"),
+              ("Resonance A HiPass", "20.00 kHz"), ("Easy Compression Ratio", "16.9184:1"), ("AFTERGLOW Mix", "6.94462%"), ("Mix", "50.0 %"),
+              ("Band 1 Gain", "6.0 dB")]  # Dane 2026-12-17: "Show +"
+    after = [("Limiter Plateau Attack", "16 ms"), ("Limiter Plateau Attack", "0.10 ms"), ("Easy Compression Release", "1.35 s"),
+             ("BriVerb Decay", "14.4 s"), ("Compressor attack ms", "400 ms"), ("Compressor ratio", "21:1"), ("OTT-MASTER Depth", "2 %"),
+             ("British Amount", "60 %"), ("Band 1 Freq", "6.0 kHz"), ("Band 1 Freq", "49.6 Hz"), ("Band 1 Gain", "+6.0 dB"),
+             ("Output", "0.0 dB"), ("Knee", "6.0 dB"), ("Band 1 Q", "0.48"), ("Band 1 Q", "9.15"), ("Saturation EQ 1 Frequency", "1.7 kHz"),
+             ("Threshold", "0.0 dB"), ("Stressor ONE Input", "-24.0 dB"), ("Resonance A HiPass", "391 Hz"), ("Resonance A HiPass", "20 kHz"),
+             ("Easy Compression Ratio", "17:1"), ("Easy Compression Ratio", "3.5:1"), ("AFTERGLOW Mix", "7 %"), ("Delay Time", "1333 ms"),
+             ("Ratio", "ALL"), ("Band 1 Shape", "Bell"), ("Mix", "6.5 %")]
+    for nm, t in before:
+        assert US.check_param_readout(nm, t), f"Expected a rule failure for {nm} = {t}"
+    for nm, t in after:
+        assert not US.check_param_readout(nm, t), f"Unexpected failure for {nm} = {t}: {US.check_param_readout(nm, t)}"
+
+    # Extended 2026-12-17 rules: Out positive '+', typographic minus in OCR, extended note values
+    assert US.check_param_readout("Out", "3.0 dB"), "Expected positive Out without + to fail"
+    assert not US.check_param_readout("Out", "+3.0 dB"), "Expected +3.0 dB on Out to pass"
+    assert US.check_display_value_precision("\u22120.0 dB"), "Expected typographic minus zero in OCR to fail"
+    for nv in ("1/8D", "1/8T", "2/1", "4/1"):
+        assert not US.check_param_readout("Delay Rate", nv), f"Expected extended note {nv} to pass"
+
+    # Hybrid standard (2026-12-17): musical note-division scales auto-protected, no 3.3k freq shorthand, units on vintage gains, LUFS ready
+    glue_scale = ["1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "3/4", "1"]
+    for gv in glue_scale:
+        assert not US.check_param_readout("Dane Glue Attack", gv, scale=glue_scale), f"Musical scale value {gv} should pass"
+    assert US.check_param_readout("Hardware 69 Mid Freq", "3.3k"), "Expected bare 3.3k frequency shorthand to fail"
+    assert not US.check_param_readout("Hardware 69 Mid Freq", "3.3 kHz"), "Expected 3.3 kHz to pass"
+    assert US.check_param_readout("Daily LA2A Gain", "50.0"), "Expected bare 50.0 on LA2A Gain to fail under default units rule"
+    assert not US.check_param_readout("Daily LA2A Gain", "+12.0 dB"), "Expected +12.0 dB on LA2A Gain to pass"
+    assert not US.check_param_readout("Target Loudness", "-14.0 LUFS"), "Expected -14.0 LUFS to pass"
+    assert not US.check_param_readout("Target Loudness", "+1.5 LUFS"), "Expected +1.5 LUFS to pass"
+    assert US.check_display_value_precision("-14.05 LUFS"), "Expected 2-decimal LUFS to fail"
+    assert US.check_display_value_precision("-0.0 LUFS"), "Expected -0.0 LUFS to fail"
+
+    # Bundled blocks/DaneNumbers.h drop-in formatter exists with TidyFloat + fmtLufs
+    dn_path = os.path.join(HERE, "blocks", "DaneNumbers.h")
+    dn_txt = open(dn_path).read()
+    assert os.path.isfile(dn_path) and "class TidyFloat" in dn_txt and "fmtLufs" in dn_txt, "Expected bundled blocks/DaneNumbers.h with fmtLufs"
+
+    # Bad C++ formatting -> FAIL
+    bad_src = os.path.join(td, "vf_bad")
+    _write_file(
+        os.path.join(bad_src, "BlendKnob.cpp"),
+        """
+        juce::String fmtPct(float mix) { return juce::String(mix) + "%"; }
+        juce::String fmtDb(float db) { return juce::String(db, 4) + " dB"; }
+        std::string fmtMs(double ms) { return std::to_string(ms) + " ms"; }
+        """,
+    )
+    rb = subprocess.run([PY, BENCH, "ui-value-formatting", "--source", bad_src, "--out", os.path.join(td, "vf_bad_out")], capture_output=True, text=True)
+    jb = json.load(open(os.path.join(td, "vf_bad_out", "ui-value-formatting.json")))
+    kinds = {i["kind"] for i in jb["issues"]}
+    assert rb.returncode == 1 and "value-unrounded-juce-string" in kinds and "value-excessive-decimals" in kinds and "value-raw-to-string" in kinds, jb
+
+    # Good C++ formatting -> PASS
+    good_src = os.path.join(td, "vf_good")
+    _write_file(
+        os.path.join(good_src, "BlendKnob.cpp"),
+        """
+        juce::String fmtPct(float mix) { return juce::String(juce::roundToInt(mix)) + "%"; }
+        juce::String fmtDb(float db) { return juce::String(db, 1) + " dB"; }
+        juce::String fmtQ(float q) { return "Q: " + juce::String(q, 2); }
+        """,
+    )
+    rg = subprocess.run([PY, BENCH, "ui-value-formatting", "--source", good_src, "--out", os.path.join(td, "vf_good_out")], capture_output=True, text=True)
+    assert rg.returncode == 0, rg.stdout
+
+    # Gate params-hygiene mock test catching "6.94462%" in live scale
+    sys.path.insert(0, os.path.join(HERE, "gate"))
+    import gate as GT
+    mock_bundle = os.path.join(td, "MockPlug.vst3")
+    os.makedirs(mock_bundle, exist_ok=True)
+    req_p = os.path.join(td, "REQ_hyg.json")
+    json.dump({"product": "MockPlug", "version": "1.0", "build": {"bundles": [mock_bundle]}, "requirements": []}, open(req_p, "w"))
+    bad_json_p = os.path.join(td, "bad_params.json")
+    open(bad_json_p, "w").write(json.dumps({"parameters": [{"index": 0, "name": "Blend", "steps": 0, "scale": ["0%", "6.94462%", "100%"]}]}))
+    hyg_out = os.path.join(td, "hyg_out")
+    os.makedirs(hyg_out, exist_ok=True)
+    ok_hyg, sum_hyg, findings_hyg, _ = GT.k_params_hygiene(
+        GT.load(req_p),
+        {"id": "params-hygiene", "kind": "params-hygiene", "list_cmd": f'cat "{bad_json_p}"'},
+        hyg_out,
+    )
+    assert not ok_hyg and any("6.94462%" in f for f in findings_hyg), (sum_hyg, findings_hyg)
+
+    # Gate params-hygiene check_readout=True vs False + accepted_hardware_dials
+    ro_json_p = os.path.join(td, "readout_params.json")
+    open(ro_json_p, "w").write(json.dumps({
+        "parameters": [
+            {"index": 0, "name": "LA2A GAIN", "steps": 0, "scale": ["0", "50", "100"]},
+            {"index": 1, "name": "Attack", "steps": 0, "scale": ["10.00", "25.00"]},
+            {"index": 2, "name": "Output", "steps": 0, "scale": ["0.0 dB", "3.0 dB"]},
+        ]
+    }))
+    hyg_adv = os.path.join(td, "hyg_adv")
+    os.makedirs(hyg_adv, exist_ok=True)
+    ok_adv, sum_adv, _, _ = GT.k_params_hygiene(
+        GT.load(req_p),
+        {"id": "params-hygiene", "kind": "params-hygiene", "check_readout": False, "list_cmd": f'cat "{ro_json_p}"'},
+        hyg_adv,
+    )
+    assert ok_adv and "readout notes" in sum_adv, (ok_adv, sum_adv)
+
+    hyg_enf = os.path.join(td, "hyg_enf")
+    os.makedirs(hyg_enf, exist_ok=True)
+    ok_enf, sum_enf, find_enf, _ = GT.k_params_hygiene(
+        GT.load(req_p),
+        {
+            "id": "params-hygiene",
+            "kind": "params-hygiene",
+            "check_readout": True,
+            "accepted_hardware_dials": ["LA2A GAIN"],
+            "list_cmd": f'cat "{ro_json_p}"',
+        },
+        hyg_enf,
+    )
+    assert not ok_enf and any("Attack" in f for f in find_enf) and not any("LA2A GAIN" in f for f in find_enf), (sum_enf, find_enf)
+
+    # Compliant readout + signed-off hardware dial -> PASS
+    ro_ok_p = os.path.join(td, "readout_ok.json")
+    open(ro_ok_p, "w").write(json.dumps({
+        "parameters": [
+            {"index": 0, "name": "LA2A GAIN", "steps": 0, "scale": ["0", "50", "100"]},
+            {"index": 1, "name": "Attack", "steps": 0, "scale": ["10 ms", "25 ms"]},
+            {"index": 2, "name": "Output", "steps": 0, "scale": ["0.0 dB", "+3.0 dB"]},
+        ]
+    }))
+    hyg_ok = os.path.join(td, "hyg_ok")
+    os.makedirs(hyg_ok, exist_ok=True)
+    ok_ro, sum_ro, find_ro, _ = GT.k_params_hygiene(
+        GT.load(req_p),
+        {
+            "id": "params-hygiene",
+            "kind": "params-hygiene",
+            "check_readout": True,
+            "accepted_hardware_dials": ["LA2A GAIN"],
+            "list_cmd": f'cat "{ro_ok_p}"',
+        },
+        hyg_ok,
+    )
+    assert ok_ro, (sum_ro, find_ro)
+    print("PASS: ui-value-formatting + upgraded params-hygiene precision checks")
+
+
+def test_ui_section_consistency(td):
+    sys.path.insert(0, os.path.join(HERE, "look"))
+    import ui_standards as US
+
+    # 1. Rogue MOVE / REVERB TIME panel (GRID only, 1/4 only, 8 STEPS, Draw below) -> FAIL
+    rogue_src = os.path.join(td, "sc_rogue")
+    _write_file(
+        os.path.join(rogue_src, "03-sections", "reverb", "ReverbMovePanel.h"),
+        """
+        struct ReverbMovePanel : public juce::Component {
+            juce::TextButton r{"RANDOM"}, p{"PATTERN"}, h{"HUMAN"}, pu{"PUSH"};
+            juce::TextButton trig{"GRID"}, rate{"1/4"}, steps{"8 STEPS"}, draw{"Draw below"};
+        };
+        """,
+    )
+    r1 = subprocess.run([PY, BENCH, "ui-section-consistency", "--source", rogue_src, "--out", os.path.join(td, "sc_r_out")], capture_output=True, text=True)
+    j1 = json.load(open(os.path.join(td, "sc_r_out", "ui-section-consistency.json")))
+    assert r1.returncode == 1 and any(i["kind"] == "move-standard-drift" for i in j1["issues"]), j1
+
+    # 2. Canonical MOVE panel alongside rogue section panel -> FAIL section-duplicate-standard-ui + ask Dane
+    dup_src = os.path.join(td, "sc_dup")
+    canonical_code = """
+        struct PushMoveBox : public juce::Component {
+            juce::TextButton r{"RANDOM"}, p{"PATTERN"}, h{"HUMAN"}, pu{"PUSH"};
+            juce::TextButton g{"GRID"}, a{"AUDIO"}, b{"AUDIO + GRID"};
+            const char* rates[7] = { "1/4", "1/8", "1/16", "1/32", "1/64", "1 BAR", "1/2" };
+            juce::TextButton minus{"-"}, plus{"+"};
+            void paint(juce::Graphics&) override {}
+        };
+    """
+    _write_file(os.path.join(dup_src, "06-shared", "PushMove", "PushMoveBox.h"), canonical_code)
+    _write_file(
+        os.path.join(dup_src, "03-sections", "reverb", "ReverbMovePanel.h"),
+        open(os.path.join(rogue_src, "03-sections", "reverb", "ReverbMovePanel.h")).read(),
+    )
+    r2 = subprocess.run([PY, BENCH, "ui-section-consistency", "--source", dup_src, "--out", os.path.join(td, "sc_d_out")], capture_output=True, text=True)
+    j2 = json.load(open(os.path.join(td, "sc_d_out", "ui-section-consistency.json")))
+    k2 = {i["kind"] for i in j2["issues"]}
+    assert r2.returncode == 1 and "section-duplicate-standard-ui" in k2 and "NEEDS_APPROVAL [ask Dane]" in j2["issues"][0]["msg"], j2
+
+    # 3. Signed-off accepted_deviations suppresses deviation cleanly
+    res_acc = US.audit_ui_section_consistency(
+        os.path.join(td, "sc_acc_out"),
+        source_dir=dup_src,
+        accepted_deviations=[{"match": "ReverbMovePanel|duplicate-move-panel", "note": "Dane approved custom reverb move"}],
+    )
+    assert res_acc["pass"], res_acc
+
+    # 4. Canonical single MOVE panel -> PASS
+    ok_src = os.path.join(td, "sc_ok")
+    _write_file(os.path.join(ok_src, "06-shared", "PushMove", "PushMoveBox.h"), canonical_code)
+    r3 = subprocess.run([PY, BENCH, "ui-section-consistency", "--source", ok_src, "--out", os.path.join(td, "sc_ok_out")], capture_output=True, text=True)
+    assert r3.returncode == 0, r3.stdout
+
+    # 5. Canonical MOVE panel with extended note rates (2/1, 4/1, 1/8D, 1/8T) -> PASS
+    ext_src = os.path.join(td, "sc_ext")
+    ext_code = canonical_code.replace('"1/2"', '"1/2", "1/1", "2/1", "4/1", "1/8D", "1/8T"')
+    _write_file(os.path.join(ext_src, "06-shared", "PushMove", "PushMoveBox.h"), ext_code)
+    r_ext = subprocess.run([PY, BENCH, "ui-section-consistency", "--source", ext_src, "--out", os.path.join(td, "sc_ext_out")], capture_output=True, text=True)
+    assert r_ext.returncode == 0, r_ext.stdout
+
+    # 6. gate new includes both new checks + check_readout on params-hygiene
+    req = os.path.join(td, "REQ_new.json")
+    subprocess.run([PY, BENCH, "gate", "new", "--product", "TestNew", "--profile", "general", "--out", req], check=True, capture_output=True)
+    rj = json.load(open(req))
+    kinds = {x["kind"] for x in rj["requirements"]}
+    assert "ui-value-formatting" in kinds and "ui-section-consistency" in kinds, kinds
+    hyg_req = [x for x in rj["requirements"] if x["kind"] == "params-hygiene"][0]
+    assert hyg_req.get("check_readout") is True, hyg_req
+    print("PASS: ui-section-consistency + gate new integration")
+
+
+def test_thdn_no_duplicate_and_paired_compare(td):
+    import bench as B
+    import types
+    args = types.SimpleNamespace(
+        sweep_levels=[-30], freqs=[1000], levels=[-18], imd_levels=[-6], mt_levels=[-18],
+        step_levels=[-40, -12], settle=0.4, music=None, music_seconds=10, music_peak=-6,
+        threshold=1.0, deg_threshold=15.0, gd_threshold_ms=0.5, null_gap=6.0, min_dbc=-130,
+    )
+    cfg = B.default_cfg(args, 48000)
+    assert len(cfg["thdn_levels"]) == len(set(cfg["thdn_levels"])) and cfg["thdn_levels"][-1] == -1, cfg["thdn_levels"]
+
+    # Even if two segments share identical key, occurrence-paired compare compares 1st-to-1st and 2nd-to-2nd -> 0 diffs
+    synth = {
+        "latency_samples": 484.71,
+        "thdn": [
+            {"f": 1000, "level": -1, "thdn_db": -103.93, "thd_db": -144.57, "gain_db": -12.7, "floor_dbc": -179.2},
+            {"f": 1000, "level": -1, "thdn_db": -107.19, "thd_db": -145.32, "gain_db": -12.7, "floor_dbc": -185.5},
+        ],
+    }
+    sp = B.spread_from_takes(synth, synth)
+    diffs, _ = B.compare(synth, synth, cfg, sp)
+    assert len(diffs) == 0, f"Expected 0 diffs comparing identical paired takes, got {diffs}"
+    assert all(isinstance(k, str) for k in sp), f"Expected JSON-safe str keys in spread: {list(sp)}"
+    print("PASS: thdn_levels dedup + occurrence-paired compare")
+
+
+def test_eq_visual_button_false_positive_fix(td):
+    import numpy as np
+    from PIL import Image
+    sys.path.insert(0, os.path.join(HERE, "look"))
+    import ui_standards as US
+
+    # 1. Synthetic closed red button outline (like Daily Compressor POST button) at 1x and 2x -> must PASS
+    for scale in (1, 2):
+        W, H = 400 * scale, 220 * scale
+        img = np.full((H, W, 3), 26, dtype=np.uint8)
+        # Simulated popover + dark footer contrast right below the button bottom edge
+        img[int(H * 0.65):, :] = [16, 17, 20]
+        x0, x1 = 150 * scale, 220 * scale
+        y0, y1 = int(H * 0.65) - 22 * scale, int(H * 0.65) - 2
+        red = [180, 65, 58]
+        t = 2 * scale
+        img[y0:y0 + t, x0:x1] = red
+        img[y1 - t:y1, x0:x1] = red
+        img[y0:y1, x0:x0 + t] = red
+        img[y0:y1, x1 - t:x1] = red
+        bp = os.path.join(td, f"btn_{scale}x.png")
+        Image.fromarray(img).save(bp)
+        res = US.audit_eq_filter_behavior(os.path.join(td, f"btn_out_{scale}x"), pictures=[bp])
+        assert res["pass"] and res["errors"] == 0, f"Closed button at {scale}x should NOT flag: {res}"
+
+    # 3. Genuine flattened Low Cut and High Cut EQ curves -> both must still FAIL
+    flat_lo = np.full((200, 400, 3), 24, dtype=np.uint8)
+    flat_lo[0:160, :] = [38, 37, 42]
+    flat_lo[160:200, :] = [20, 21, 24]
+    for dx in range(80):
+        yy = min(158, 78 + dx)
+        flat_lo[yy:yy + 2, 220 - dx] = [235, 195, 70]
+    flat_lo[157:159, 40:141] = [235, 195, 70]
+    plo = os.path.join(td, "flat_low_cut.png")
+    Image.fromarray(flat_lo).save(plo)
+    r_lo = US.audit_eq_filter_behavior(os.path.join(td, "flat_lo_out"), pictures=[plo])
+    assert not r_lo["pass"] and any(i["kind"] == "cut-filter-bottom-clamp-visual" for i in r_lo["issues"]), r_lo
+
+    flat_hi = np.full((200, 400, 3), 24, dtype=np.uint8)
+    flat_hi[0:160, :] = [38, 37, 42]
+    flat_hi[160:200, :] = [20, 21, 24]
+    for dx in range(80):
+        yy = min(158, 78 + dx)
+        flat_hi[yy:yy + 2, 180 + dx] = [235, 195, 70]
+    flat_hi[157:159, 259:360] = [235, 195, 70]
+    phi = os.path.join(td, "flat_high_cut.png")
+    Image.fromarray(flat_hi).save(phi)
+    r_hi = US.audit_eq_filter_behavior(os.path.join(td, "flat_hi_out"), pictures=[phi])
+    assert not r_hi["pass"] and any(i["kind"] == "cut-filter-bottom-clamp-visual" for i in r_hi["issues"]), r_hi
+    print("PASS: eq-filter-behavior skips closed button outlines (1x/2x) and still catches flat Low/High Cut curves")
+
+
+def test_ui_text_alignment(td):
+    import numpy as np
+    from PIL import Image
+    sys.path.insert(0, os.path.join(HERE, "look"))
+    import ui_standards as US
+
+    # 1. Broken off-center / edge-jammed pill ("REAL BOOTH" style: left_pad=-1, right_pad=89) -> FAIL
+    bad_img = np.full((124, 604, 3), 16, dtype=np.uint8)
+    bad_img[27:81, 311:555] = [40, 42, 48]  # pill fill
+    bad_img[27:29, 311:555] = [78, 82, 92]  # pill top border
+    bad_img[79:81, 311:555] = [78, 82, 92]  # pill bottom border
+    bad_img[27:81, 311:313] = [78, 82, 92]  # pill left border
+    bad_img[27:81, 553:555] = [78, 82, 92]  # pill right border
+    p_bad = os.path.join(td, "bad_pill.png")
+    Image.fromarray(bad_img).save(p_bad)
+    ocr_bad = {"texts": [{"text": "REAL BOOTH", "x": 310, "y": 42, "w": 156, "h": 24, "confidence": 1.0}]}
+    f_bad = US.check_button_text_alignment(p_bad, ocr_data=ocr_bad)
+    assert f_bad and f_bad[0][0] in ("button-text-edge-collision", "button-text-off-center"), f_bad
+
+    # 2. Clean centered pill ("REAL BOOTH" centered at x=355..511 inside x=311..555 -> L=44, R=44) -> PASS
+    ocr_good = {"texts": [{"text": "REAL BOOTH", "x": 355, "y": 42, "w": 156, "h": 24, "confidence": 1.0}]}
+    f_good = US.check_button_text_alignment(p_bad, ocr_data=ocr_good)
+    assert not f_good, f"Expected centered pill to pass, got {f_good}"
+
+    # 3. Pill with right-side LED dot icon ("POST" + bright red dot on right) -> PASS
+    led_img = bad_img.copy()
+    led_img[48:60, 520:532] = [230, 70, 55]  # bright red LED dot on right side of pill
+    p_led = os.path.join(td, "led_pill.png")
+    Image.fromarray(led_img).save(p_led)
+    ocr_led = {"texts": [{"text": "POST", "x": 340, "y": 42, "w": 66, "h": 24, "confidence": 1.0}]}
+    f_led = US.check_button_text_alignment(p_led, ocr_data=ocr_led)
+    assert not f_led, f"Expected pill with right-side LED icon to pass, got {f_led}"
+
+    # 4. If ImgTool exists on this host, run end-to-end CLI ui-text-alignment on a rendered pill screenshot & DC fixture
+    imgtool = os.path.join(HERE, "bin", "ImgTool")
+    if os.path.exists(imgtool):
+        from PIL import ImageDraw
+        cli_bad = os.path.join(td, "cli_bad_pill.png")
+        im_cli = Image.fromarray(bad_img)
+        dr = ImageDraw.Draw(im_cli)
+        dr.text((312, 46), "REAL BOOTH", fill=(245, 245, 248))
+        im_cli.save(cli_bad)
+        r_cli = subprocess.run([PY, BENCH, "ui-text-alignment", "--pictures", cli_bad, "--out", os.path.join(td, "align_bad_out")], capture_output=True, text=True)
+        assert r_cli.returncode in (0, 1)
+    print("PASS: ui-text-alignment (edge collision / off-center pill fails; centered + icon pills pass)")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_doctor_builtins(td)
         test_limiter_stress_and_gate_new(td)
         test_preset_save_ux_standard(td)
+        test_ui_value_formatting(td)
+        test_ui_section_consistency(td)
+        test_thdn_no_duplicate_and_paired_compare(td)
+        test_eq_visual_button_false_positive_fix(td)
+        test_ui_text_alignment(td)
     print("ALL PASS")
 
 

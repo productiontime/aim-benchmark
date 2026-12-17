@@ -1,0 +1,29 @@
+# Changelog
+
+All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
+
+## [v0.12.1] — 2026-12-17
+
+### Added
+- **Number Formatting Standard (`ui-value-formatting`, upgraded `params-hygiene`, `blocks/DaneNumbers.h`)**
+  - Enforces ~3 significant digits (`0.10 ms`, `6.7 ms`, `16 ms`, `1.35 s`, `49.6 Hz`, `391 Hz`, `6.0 kHz`, `3.5:1`, `17:1`, `Q 0.48 / 9.15`), whole `%` from `10%`, `dB` and `LUFS` at 1 decimal with explicit `+` on positive gains (`+6.0 dB`, `+12.0 dB`), `0.0 dB` (never `-0.0`), and units on every readout (`BenchHost` now exports each parameter's `label` alongside `scale`).
+  - Automatically protects bespoke musical note-division timing scales (`1/64` … `1/16` … `1`, dotted/triplet `1/8D` / `1/8T`, `2/1`, `4/1`) via `is_musical_note_scale()`.
+  - Rejects bare frequency `k` shorthands (e.g. `3.3k` → `3.3 kHz`).
+  - Bundles `app/blocks/DaneNumbers.h` (`dane::TidyFloat`, including `fmtLufs`) as a drop-in JUCE formatter that leaves parameter IDs, ranges, and sound untouched.
+  - Adds `accepted_hardware_dials` (`--accepted-hardware-dial`) and `check_readout` gate controls (`check_readout: true` in `gate new`).
+- **Button / Pill Text Centering Check (`ui-text-alignment` + wired into `ui-text` & `gate new`)**
+  - Automatically detects pill/button labels jammed against a border or off-center horizontally/vertically in screenshots while ignoring multi-label containers and buttons with LED/chevron icons.
+  - Warns when C++ button drawing routines use `Justification::centredLeft` or `left` on non-menu pills.
+- **Section UI Consistency Check (`ui-section-consistency`)**
+  - Verifies new modular sections/popovers reuse the plugin's canonical UI components rather than drifting into ad-hoc collapsed layouts (`accepted_deviations` for signed-off exceptions).
+- **Preset Save UX Standard (`ui-presets-standard`)**
+  - Adds `<none>` / subfolder / `+ New Folder...` folder-picker checks (`--require-folder-picker`), processor-level preset state persistence, tab-reset hygiene, and advisory support for `<Category>/<SECTION>/<name>` folder organization.
+
+### Fixed
+- **THD+N `-1 dBFS` Run-to-Run Variance (`bench.py`)**: Deduplicated `thdn_levels` (removed duplicate `-1` at the end of `range(-40, 0, 3)`) and paired duplicate metric keys by occurrence (`_indexed_flatten`), eliminating false diff reports when Oversampling and Lookahead are active.
+- **EQ Visual Check False Positive (`eq-filter-behavior`)**: `_check_eq_bottom_clamp_visual()` now skips closed button/pill outlines (matching top edge or dual vertical walls) and supports optional `eq_rect`, while continuing to fail genuinely flattened Low Cut and High Cut EQ curves.
+
+---
+
+## [v0.12.0] — 2026-12-12
+- Initial public release with `doctor` baseline audit, `limiter-stress` THD/IMD/true-peak comparison, `audio-baseline` gate check, Windows VST3 `BenchHost.exe` support, `ui-resize`, `ui-popups`, `eq-filter-behavior`, `ui-spectrum`, `ui-waveform`, `ui-presets-standard`, and `ui-chrome-standard`.

@@ -599,8 +599,8 @@ def audit_ui_popups(out_dir, source_dir=None, pictures=None, accepted=None):
 
 
 # ------------------------------------------------------------------ 3. EQ-FILTER-BEHAVIOR
-def _check_eq_bottom_clamp_visual(pic_path):
-    """Detect horizontal clamped EQ cut-filter runs sitting along the bottom plot border."""
+def _check_eq_bottom_clamp_visual(pic_path, eq_rect=None):
+    """Detect horizontal clamped EQ cut-filter runs sitting along the bottom plot border, skipping closed button/pill outlines."""
     try:
         from PIL import Image
         import numpy as np
@@ -608,6 +608,15 @@ def _check_eq_bottom_clamp_visual(pic_path):
     except Exception:
         return []
     H, W, _ = arr.shape
+    rx0, rx1 = 0, W
+    ry0, ry1 = int(H * 0.15), H - 4
+    if eq_rect is not None:
+        if isinstance(eq_rect, dict):
+            rx, ry, rw, rh = int(eq_rect["x"]), int(eq_rect["y"]), int(eq_rect["w"]), int(eq_rect["h"])
+        else:
+            rx, ry, rw, rh = [int(v) for v in eq_rect]
+        rx0, rx1 = max(0, rx), min(W, rx + rw)
+        ry0, ry1 = max(0, ry), min(H - 4, ry + rh)
     cmax = arr.max(axis=2)
     cmin = arr.min(axis=2)
     sat = (cmax - cmin) / (cmax + 1e-6)
@@ -615,8 +624,8 @@ def _check_eq_bottom_clamp_visual(pic_path):
     curve = (cmax >= 120.0) & (sat >= 0.22)
     found = []
     seen_y = []
-    for y in range(int(H * 0.15), H - 4):
-        xs = np.where(curve[y])[0]
+    for y in range(ry0, ry1):
+        xs = np.where(curve[y, rx0:rx1])[0] + rx0
         if len(xs) < 24:
             continue
         diffs = np.diff(xs)
@@ -637,6 +646,28 @@ def _check_eq_bottom_clamp_visual(pic_path):
             mid_s, mid_e = s + 4, e - 4
             up2 = int(curve[max(0, y - 2), mid_s:mid_e].sum()) if mid_e > mid_s + 12 else 99
             if max(l_rows, r_rows) >= 8 and up2 <= 3:
+                run_rgb = np.median(arr[y, s:e], axis=0)
+                # Filter 1: closed rectangle / rounded-rect button outline (matching horizontal top edge above run)
+                is_closed_box = False
+                if mid_e > mid_s + 12:
+                    for ty in range(max(0, y - min(220, int(H * 0.30))), max(0, y - 6)):
+                        same_top = curve[ty, mid_s:mid_e] & (np.max(np.abs(arr[ty, mid_s:mid_e] - run_rgb), axis=1) <= 60.0)
+                        if float(same_top.mean()) >= 0.60:
+                            is_closed_box = True
+                            break
+                if is_closed_box:
+                    continue
+                # Filter 2: same-color vertical walls rising from BOTH ends of the horizontal run (framed control/button/pill)
+                wall_m = max(6, min(18, (e - s) // 6))
+                y_w0, y_w1 = max(0, y - 40), max(1, y - 2)
+                l_band = curve[y_w0:y_w1, max(0, s - wall_m):min(W, s + 4)] & (
+                    np.max(np.abs(arr[y_w0:y_w1, max(0, s - wall_m):min(W, s + 4)] - run_rgb), axis=2) <= 60.0
+                )
+                r_band = curve[y_w0:y_w1, max(0, e - 4):min(W, e + wall_m)] & (
+                    np.max(np.abs(arr[y_w0:y_w1, max(0, e - 4):min(W, e + wall_m)] - run_rgb), axis=2) <= 60.0
+                )
+                if int(l_band.any(axis=1).sum()) >= 6 and int(r_band.any(axis=1).sum()) >= 6:
+                    continue
                 if not any(abs(y - py) <= 4 for py in seen_y):
                     seen_y.append(y)
                     side = "Low Cut (left)" if r_rows >= l_rows else "High Cut (right)"
@@ -644,7 +675,7 @@ def _check_eq_bottom_clamp_visual(pic_path):
     return found
 
 
-def audit_eq_filter_behavior(out_dir, source_dir=None, bundle=None, eq_config=None, require_eq=False, accepted=None, pictures=None):
+def audit_eq_filter_behavior(out_dir, source_dir=None, bundle=None, eq_config=None, require_eq=False, accepted=None, pictures=None, eq_rect=None):
     os.makedirs(out_dir, exist_ok=True)
     files = _walk_cpp(source_dir)
     issues = []
@@ -907,7 +938,7 @@ def audit_eq_filter_behavior(out_dir, source_dir=None, bundle=None, eq_config=No
 
     pic_paths = _expand_pictures(pictures)
     for pp in pic_paths:
-        for y_px, x0_px, x1_px, run_len, side in _check_eq_bottom_clamp_visual(pp):
+        for y_px, x0_px, x1_px, run_len, side in _check_eq_bottom_clamp_visual(pp, eq_rect=eq_rect):
             issues.append({
                 "kind": "cut-filter-bottom-clamp-visual",
                 "severity": "error",
@@ -1010,7 +1041,7 @@ def audit_ui_brand_hygiene(
                             "line": ln,
                             "msg": (
                                 f"{rel}:{ln}: Third-party/reference brand `{bname}` leaked into user-facing UI text "
-                                f"(`{lit[:60]}`). Remove reference branding and use your own product identity."
+                                f"(`{lit[:60]}`). Remove reference branding and use Dane Audio's own product identity."
                             ),
                         })
 
@@ -1037,8 +1068,8 @@ def audit_ui_brand_hygiene(
                     "line": hit_ln,
                     "msg": (
                         f"NEEDS_APPROVAL [ask Dane] ({sig}): Unapproved procedural grid/matrix graphic icon `{m_grid.group(0)}` "
-                        f"found in `{rel}:{hit_ln}`. Ask the project owner whether to KEEP this icon (and approve it in `accepted_icons`), "
-                        "REMOVE it, or REPLACE it with an approved product brand asset."
+                        f"found in `{rel}:{hit_ln}`. Ask Dane whether to KEEP this icon (and approve it in `accepted_icons`), "
+                        "REMOVE it, or REPLACE it with an approved Dane Audio brand asset."
                     ),
                 })
 
@@ -1075,7 +1106,7 @@ def audit_ui_brand_hygiene(
                         "line": 0,
                         "msg": (
                             f"NEEDS_APPROVAL [ask Dane] ({sig}): Unapproved non-typographic binary/grid mark read in header of "
-                            f"`{bname}` (`{txt}`). Ask the project owner whether to KEEP, REMOVE, or REPLACE it with an approved product mark."
+                            f"`{bname}` (`{txt}`). Ask Dane whether to KEEP, REMOVE, or REPLACE it with an approved Dane Audio mark."
                         ),
                     })
 
@@ -1411,9 +1442,9 @@ def audit_ui_waveform(out_dir, source_dir=None, pictures=None, mode="auto", acce
     return res
 
 
-# ------------------------------------------------------------------ 7. UI-PRESETS-STANDARD (Preset Save UX)
+# ------------------------------------------------------------------ 7. UI-PRESETS-STANDARD (MBS Gold Standard + 2026-12-12 Preset Save UX)
 def audit_ui_presets_standard(out_dir, source_dir=None, require_section_presets=None, require_folder_picker=None, accepted=None):
-    """Verify full preset browser, Preset Save UX standard, and section/tab preset workflow."""
+    """Verify full Master Bus Sauce preset bar, Preset Save UX standard, and section/tab preset workflow."""
     os.makedirs(out_dir, exist_ok=True)
     files = _walk_cpp(source_dir)
     issues = []
@@ -1450,7 +1481,7 @@ def audit_ui_presets_standard(out_dir, source_dir=None, require_section_presets=
                 "severity": "error",
                 "file": "",
                 "line": 0,
-                "msg": f"{desc}.",
+                "msg": f"{desc} (Gold standard: Master Bus Sauce `RailEditor.inc:500–581`, CSP `1.8.4.1`, EC `1.8.8.5`).",
             })
 
     # Pillar 1: Always open themed in-plugin Save Preset dialog (NameBox), no native OS save sheets, no silent overwrites
@@ -1632,9 +1663,28 @@ def audit_ui_presets_standard(out_dir, source_dir=None, require_section_presets=
                 "line": 0,
                 "msg": (
                     "Multi-section / tabbed plugin does not expose per-section / per-tab presets "
-                    "(Save / Load / Copy / Paste / Start settings for individual sections or tabs, in a multi-section editor)."
+                    "(Save / Load / Copy / Paste / Start settings for individual sections or tabs, like Master Bus Sauce `RailEditor.inc:638–736`)."
                 ),
             })
+
+    # Advisory (2026-12-17, Dane: "Folder carries section"): new presets put section in folder (<Category>/<SECTION>/<name>),
+    # while legacy "SECTION - name" files remain readable.
+    sec_prefix_rx = re.compile(r'(sectionName|sectionPrefix|section)\s*\+\s*"\s*-\s*"[^;\n]{0,120}(savePreset|writePreset|getChildFile)', re.I)
+    for rel, _, _, _, stripped in top_prod_files:
+        m_sp = sec_prefix_rx.search(stripped)
+        if m_sp:
+            lno = stripped[:m_sp.start()].count("\n") + 1
+            issues.append({
+                "kind": "presets-section-prefix-in-name",
+                "severity": "warning",
+                "file": rel,
+                "line": lno,
+                "msg": (
+                    f"`{rel}:{lno}` builds preset names with `\"SECTION - \"` prefix. Dane's 2026-12-17 convention uses "
+                    "`<Category>/<SECTION>/<name>` (Folder carries section) for new saves while keeping legacy `SECTION - name` files readable."
+                ),
+            })
+            break
 
     kept, suppressed = _apply_accepted(issues, accepted)
     errs = [i for i in kept if i["severity"] == "error"]
@@ -1652,7 +1702,7 @@ def audit_ui_presets_standard(out_dir, source_dir=None, require_section_presets=
     }
     json.dump(res, open(os.path.join(out_dir, "ui-presets-standard.json"), "w"), indent=2)
     lines = [
-        f"# UI Presets Standard Audit: {'PASS' if clean else 'FAIL'}",
+        f"# UI Presets Standard Audit (MBS + Save UX Benchmark): {'PASS' if clean else 'FAIL'}",
         f"Scanned {len(files)} files (multi-section/tabbed: {multi_section}). {len(errs)} errors, {len(warns)} warnings.",
         "",
     ]
@@ -1667,7 +1717,7 @@ def audit_ui_presets_standard(out_dir, source_dir=None, require_section_presets=
 
 # ------------------------------------------------------------------ 8. UI-CHROME-STANDARD (Gear, Version, Hover Help, GUI Size 50%)
 def audit_ui_chrome_standard(out_dir, source_dir=None, accepted=None):
-    """Verify plug-in settings standard: Gear menu with Version, Hover Help toggle + TooltipWindow, and GUI size (down to 50%)."""
+    """Verify Dane Audio chrome standard: Gear menu with Version, Hover Help toggle + TooltipWindow, and GUI size (down to 50%)."""
     os.makedirs(out_dir, exist_ok=True)
     files = _walk_cpp(source_dir)
     issues = []
@@ -1691,7 +1741,7 @@ def audit_ui_chrome_standard(out_dir, source_dir=None, accepted=None):
             "line": 0,
             "msg": (
                 "Header lacks a **Gear / Settings menu** exposing Version, Hover Help toggle, GUI Size scale selector (including `50%`), "
-                "and preset folder shortcut."
+                "and preset folder shortcut (Gold standard: Master Bus Sauce `RailEditor.inc:748–765`)."
             ),
         })
 
@@ -1857,4 +1907,809 @@ def main_ui_waveform(argv):
     a = ap.parse_args(argv)
     res = audit_ui_waveform(a.out, source_dir=a.source, pictures=a.pictures, mode=a.mode)
     print(f"[ui-waveform] {'PASS' if res['pass'] else 'FAIL'} ({res['errors']} err, {res['warnings']} warn) -> {a.out}/UI-WAVEFORM.md")
+    return 0 if res["pass"] else 1
+
+
+# ------------------------------------------------------------------ 9. UI-VALUE-FORMATTING (2026-12-17)
+_SEMVER_RX = re.compile(r"\b[vV]?\d+(?:\.\d+){2,}\b")
+_PCT_DEC_RX = re.compile(r"[+-]?\d+\.(\d+)\s*%")
+_DB_DEC_RX = re.compile(r"(?<![.\w])[+-]?\d+\.(\d+)\s*dB\b")
+_LUFS_DEC_RX = re.compile(r"(?<![.\w])[+-]?\d+\.(\d+)\s*LUFS\b", re.I)
+_TIME_FREQ_DEC_RX = re.compile(r"(?<![.\w])[+-]?(\d+)\.(\d+)\s*(ms|Hz|BPM|st)\b")
+_SEC_KHZ_DEC_RX = re.compile(r"(?<![.\w])[+-]?\d+\.(\d+)\s*(kHz|:1|\bs\b)")
+_RAW_FLOAT4_RX = re.compile(r"(?<![.\d])[+-]?\d+\.\d{4,}(?![.\d])")
+
+
+def check_display_value_precision(text):
+    """Return list of precision-rounding violations in a UI string or parameter readout."""
+    if not text:
+        return []
+    cleaned = _SEMVER_RX.sub(" ", str(text).replace("\u2212", "-"))
+    reasons = []
+    seen = set()
+
+    def add(reason):
+        if reason not in seen:
+            seen.add(reason)
+            reasons.append(reason)
+
+    for m in _PCT_DEC_RX.finditer(cleaned):
+        if len(m.group(1)) >= 2:
+            add(f"over-precise percentage `{m.group(0).strip()}` ({len(m.group(1))} decimals; max 1 allowed)")
+    for m in _DB_DEC_RX.finditer(cleaned):
+        if len(m.group(1)) >= 2:
+            add(f"over-precise decibel readout `{m.group(0).strip()}` ({len(m.group(1))} decimals; max 1 allowed)")
+    for m in _LUFS_DEC_RX.finditer(cleaned):
+        if len(m.group(1)) >= 2:
+            add(f"over-precise LUFS readout `{m.group(0).strip()}` ({len(m.group(1))} decimals; max 1 allowed)")
+    for m in _TIME_FREQ_DEC_RX.finditer(cleaned):
+        whole, frac = m.group(1), m.group(2)
+        if len(frac) >= 3 or (int(whole) >= 10 and len(frac) >= 2):
+            add(f"over-precise {m.group(3)} readout `{m.group(0).strip()}` ({len(frac)} decimals)")
+    for m in _SEC_KHZ_DEC_RX.finditer(cleaned):
+        if len(m.group(1)) >= 3:
+            add(f"over-precise {m.group(2)} readout `{m.group(0).strip()}` ({len(m.group(1))} decimals; max 2 allowed)")
+    for m in _RAW_FLOAT4_RX.finditer(cleaned):
+        add(f"unrounded raw float `{m.group(0).strip()}` (4+ decimal places)")
+    # 2026-12-17 Dane approved (number-standards report, 73 plug-ins / ~25 companies): about 3 digits - small numbers keep
+    # decimals, big ones drop them (0.10 ms, 6.7 ms, 16 ms, 1.35 s, 49.6 Hz, 391 Hz, 6.0 kHz, 3.5:1, 17:1); whole % from 10 %;
+    # never "minus zero".
+    for m in _SIG3_RX.finditer(cleaned):
+        whole, frac, unit = m.group(1), m.group(2), m.group(3)
+        sig = (len(whole.lstrip("0")) + len(frac)) if whole.lstrip("0") else len(frac.lstrip("0"))
+        if sig > 3:
+            add(f"more than 3 digits `{m.group(0).strip()}` (keep about 3: e.g. 0.10 ms, 6.7 ms, 16 ms, 49.6 Hz, 391 Hz, 3.5:1, 17:1)")
+    for m in _PCT_BIG_DEC_RX.finditer(cleaned):
+        add(f"percent from 10 % shows a decimal `{m.group(0).strip()}` (whole numbers: 60 %, 7 %)")
+    for m in _NEG_ZERO_RX.finditer(cleaned):
+        add(f"minus zero `{m.group(0).strip()}` (write 0)")
+    return reasons
+
+
+_SIG3_RX = re.compile(r"(?<![.\w])[+-]?(\d+)\.(\d+)\s*(ms|s|sec|Hz|kHz|:1|k)\b")
+_PCT_BIG_DEC_RX = re.compile(r"(?<![.\w])[+-]?[1-9]\d+\.\d+\s*%")
+_NEG_ZERO_RX = re.compile(r"(?<![\w./])-0(?:\.0+)?(?![.\d])(?:\s*(?:dB|LUFS|%|ms|Hz))?")
+_UNIT_WORD_RX = re.compile(r"\b(ratio|attack|release|thresh\w*|gain|output|input|freq\w*|cutoff|decay|pre-?delay|delay|time|mix|ceiling|ms|hz|db|lufs)\b", re.I)   # KNEE, AMOUNT, DRIVE, DEPTH can be plain scales   # words that always carry a unit; AMOUNT / DRIVE / DEPTH can be plain scales
+_GAIN_NAME_RX = re.compile(r"(gain|output|input|boost|level|trim|make-?up|volume|drive|\bout\b)", re.I)
+_DELAY_NAME_RX = re.compile(r"(delay|echo|pre-?delay|predelay|offset|tap)", re.I)
+_FREQ_NAME_RX = re.compile(r"(freq\w*|cutoff|crossover|hi-?pass|lo-?pass|hpf|lpf)", re.I)
+_NOTE_DIV_RX = re.compile(r"^(?:\d+\s*/\s*\d+[DT]?|\d+\s*(?:BAR|BARS))$", re.I)
+
+
+def is_musical_note_scale(scale):
+    """Return True when a parameter's scale uses musical note divisions (e.g. 1/64, 1/16, 1/4, 1)."""
+    if not scale:
+        return False
+    hits = sum(1 for v in scale if _NOTE_DIV_RX.match(str(v).strip()))
+    return hits >= 2
+
+
+def check_param_readout(name, text, label="", scale=None):
+    """2026-12-17 (Dane Hybrid Standard): a DAW parameter's readout. Adds to check_display_value_precision:
+    a number carries its unit (dB, LUFS, Hz/kHz, ms/s, %, :1), ms -> s from 1000 ms (delay times may stay in ms),
+    Hz -> kHz from 1000 Hz (no bare 'k' shorthand like 3.3k). Musical note-division scales (1/64..1/16..1) stay protected.
+    `label` is the parameter's unit label: hosts show text + label (iZotope, SSL, AIR send "250" + "ms"), so both are read."""
+    t = str(text).strip().replace("\u2212", "-")   # a typographic minus is a minus
+    lab = str(label or "").strip()
+    if lab and re.fullmatch(r"[+-]?\d+(?:\.\d+)?", t) and not t.lower().endswith(lab.lower()):
+        t = f"{t} {lab}"
+    if is_musical_note_scale(scale) and (_NOTE_DIV_RX.match(t) or re.fullmatch(r"\d+", t)):
+        return []
+    reasons = list(check_display_value_precision(t))
+    # the control's own word is the last word of its name ("Delay Filter Poles" is POLES in the DELAY section, not a delay time)
+    words = [w for w in re.split(r"[\s_/-]+", str(name or "")) if w and not re.fullmatch(r"\d+|\(.*\)|[a-z]", w, re.I)]
+    last = words[-1] if words else ""
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", t) and _UNIT_WORD_RX.fullmatch(last) and not re.search(r"\b(q|bandwidth|steps|voices|ratio)\b", name or "", re.I):
+        reasons.append(f"number with no unit `{t}` for `{name}` (write the unit: ms, dB, LUFS, Hz, %, :1)")
+    elif re.fullmatch(r"[+-]?\d+(?:\.\d+)?", t) and re.search(r"\bratio\b", name or "", re.I):
+        reasons.append(f"ratio without `:1` `{t}` (write 4:1)")
+    if _FREQ_NAME_RX.search(name or ""):
+        mk = re.search(r"(?<![.\w])(\d+(?:\.\d+)?)\s*k\b(?!Hz)", t, re.I)
+        if mk:
+            reasons.append(f"frequency shorthand `{mk.group(0).strip()}` (write {mk.group(1)} kHz)")
+    mq = re.fullmatch(r"[+-]?(\d+)\.(\d+)", t)
+    if mq:
+        w, fr = mq.group(1), mq.group(2)
+        if ((len(w.lstrip("0")) + len(fr)) if w.lstrip("0") else len(fr.lstrip("0"))) > 3:
+            if re.search(r"(\bq\b|bandwidth)", name or "", re.I):
+                reasons.append(f"Q with more than 3 digits `{t}` (0.71, 1.00, 9.15, 40.0)")
+            else:
+                reasons.append(f"plain number with more than 3 digits `{t}` (60.00 -> 60, 1.250 -> 1.25)")
+    # Dane 2026-12-17 ("Show +"): a positive gain reads +6.0 dB
+    mp = re.search(r"(?<![\w.+-])(\d+(?:\.\d+)?)\s*dB\b(?!\s*/)", t)
+    if mp and float(mp.group(1)) > 0 and _GAIN_NAME_RX.search(name or "") and not re.search(r"(knee|range|depth|reduction|threshold|thresh)", name or "", re.I):
+        reasons.append(f"positive gain without + `{t}` (write +{mp.group(1)} dB)")
+    m = re.search(r"(?<![.\w])(\d{4,})(?:\.\d+)?\s*ms\b", t)
+    if m and not _DELAY_NAME_RX.search(name or ""):
+        reasons.append(f"ms from 1000 not in seconds `{t}` (1347 ms -> 1.35 s)")
+    m = re.search(r"(?<![.\w])(\d{4,})(?:\.\d+)?\s*Hz\b", t)
+    if m:
+        reasons.append(f"Hz from 1000 not in kHz `{t}` (6049 Hz -> 6.0 kHz)")
+    return reasons
+
+
+def audit_ui_value_formatting(out_dir, source_dir=None, pictures=None, bundle=None, accepted=None, accepted_hardware_dials=None):
+    """Reject unrounded floating-point UI text and parameter display values (e.g. 0.975066%, 6.94462%, -3.4829 dB)."""
+    os.makedirs(out_dir, exist_ok=True)
+    files = _walk_cpp(source_dir)
+    issues = []
+
+    prod_files = [
+        item for item in files
+        if not re.search(r"(^Tests/|Tools/|OriginalPluginForComparison|StudyEditor)", item[0])
+    ]
+
+    round_guard_rx = re.compile(
+        r"(roundToInt|std::round|std::lround|lrint|floor|ceil|\(int\)|static_cast<\s*int|size_t|\bint\s*\(|\bString\s*\()"
+    )
+    debug_line_rx = re.compile(r"\b(DBG|fprintf|printf|std::cout|std::cerr|say)\s*\(")
+    raw_juce_str_rx = re.compile(
+        r'juce::String\s*\(\s*([^,;"\n][^\n;]*?)\s*\)\s*\+\s*(?:juce::String\s*\(\s*)?"[^"\n]{0,12}(?:%|dB|ms|Hz|kHz|BPM|st|:1)'
+    )
+    raw_to_str_rx = re.compile(
+        r'std::to_string\s*\(\s*([^,;\n]+?)\s*\)\s*\+\s*"[^"\n]{0,12}(?:%|dB|ms|Hz|kHz|BPM|st|:1)'
+    )
+    excess_juce_dec_rx = re.compile(
+        r'juce::String\s*\([^,\n]+,\s*(\d+)\s*\)\s*(?:\+\s*(?:juce::String\s*\(\s*)?"[^"\n]{0,12}(%|dB|ms|Hz|kHz|BPM|st|:1|\bs\b)|<<\s*"[^"\n]{0,12}(%|dB|ms|Hz|kHz|BPM|st|:1|\bs\b))'
+    )
+    excess_fmt_dec_rx = re.compile(
+        r'(?:%|\{:?)\.(\d+)f[^"\n]{0,12}(%|dB|ms|Hz|kHz|BPM|st|:1)'
+    )
+    any_juce_4plus_rx = re.compile(r'juce::String\s*\([^,\n]+,\s*([4-9]|\d{2,})\s*\)')
+
+    for rel, _, _, _, stripped in prod_files:
+        for lno, line in enumerate(stripped.splitlines(), 1):
+            if debug_line_rx.search(line):
+                continue
+
+            for m in raw_juce_str_rx.finditer(line):
+                expr = m.group(1).strip()
+                # Ignore balanced integer expressions or inner parenthesized 2-arg juce::String calls
+                if "," in expr or expr.startswith('"') or round_guard_rx.search(expr):
+                    continue
+                issues.append({
+                    "kind": "value-unrounded-juce-string",
+                    "severity": "error",
+                    "file": rel,
+                    "line": lno,
+                    "msg": (
+                        f"`{rel}:{lno}` converts an unrounded float via 1-arg `juce::String({expr})` next to a display unit. "
+                        "Use `juce::String(val, 0/1)` or `juce::roundToInt(val)` so UI never shows `0.975066%` / `-3.4829 dB`."
+                    ),
+                })
+
+            for m in raw_to_str_rx.finditer(line):
+                expr = m.group(1).strip()
+                if round_guard_rx.search(expr):
+                    continue
+                issues.append({
+                    "kind": "value-raw-to-string",
+                    "severity": "error",
+                    "file": rel,
+                    "line": lno,
+                    "msg": f"`{rel}:{lno}` uses `std::to_string({expr})` next to an audio unit without rounding.",
+                })
+
+            for m in excess_juce_dec_rx.finditer(line):
+                decs = int(m.group(1))
+                unit = m.group(2) or m.group(3)
+                limit = 1 if unit in ("%", "dB") else 2
+                if decs > limit:
+                    issues.append({
+                        "kind": "value-excessive-decimals",
+                        "severity": "error",
+                        "file": rel,
+                        "line": lno,
+                        "msg": f"`{rel}:{lno}` formats `{unit}` with `{decs}` decimal places (max `{limit}` allowed for `{unit}`).",
+                    })
+
+            for m in excess_fmt_dec_rx.finditer(line):
+                decs = int(m.group(1))
+                unit = m.group(2)
+                limit = 1 if unit in ("%", "dB") else 2
+                if decs > limit:
+                    issues.append({
+                        "kind": "value-excessive-decimals",
+                        "severity": "error",
+                        "file": rel,
+                        "line": lno,
+                        "msg": f"`{rel}:{lno}` uses `.{decs}f` format specifier for `{unit}` (max `{limit}` decimals).",
+                    })
+
+            m4 = any_juce_4plus_rx.search(line)
+            if m4:
+                issues.append({
+                    "kind": "value-excessive-decimals",
+                    "severity": "error",
+                    "file": rel,
+                    "line": lno,
+                    "msg": f"`{rel}:{lno}` formats a UI number with `{m4.group(1)}` decimal places (`juce::String(..., {m4.group(1)})`).",
+                })
+
+    # Screenshot OCR checks
+    for p in _expand_pictures(pictures):
+        o = _ocr_picture(p)
+        bname = os.path.basename(p)
+        for t in o.get("texts", []):
+            txt = (t.get("text") or "").strip()
+            if not txt:
+                continue
+            for reason in check_display_value_precision(txt):
+                issues.append({
+                    "kind": "value-overprecise-ocr",
+                    "severity": "error",
+                    "file": bname,
+                    "line": 0,
+                    "msg": f"{bname}: OCR readout `{txt}` failed value-rounding check — {reason}.",
+                })
+
+    # Live plugin binary parameter display check via BenchHost
+    benchhost = os.path.join(AIM_VER_DIR, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
+    hw_rxs = [re.compile(x["match"] if isinstance(x, dict) else str(x), re.I) for x in (accepted_hardware_dials or [])]
+    suppressed_hw = []
+    if bundle and os.path.exists(bundle) and os.path.exists(benchhost):
+        try:
+            r = subprocess.run([benchhost, "list", bundle], capture_output=True, text=True, timeout=120)
+            if r.returncode == 0:
+                params = json.loads(r.stdout).get("parameters") or []
+                for p in params:
+                    nm = str(p.get("name", "")).strip()
+                    sc = p.get("scale") or []
+                    for val_txt in sc:
+                        if hw_rxs and any(rx.search(nm) or rx.search(f"{nm}: {val_txt}") for rx in hw_rxs):
+                            if nm not in suppressed_hw:
+                                suppressed_hw.append(nm)
+                            break
+                        for reason in check_param_readout(nm, str(val_txt), p.get("label", ""), scale=sc):
+                            issues.append({
+                                "kind": "value-overprecise-param",
+                                "severity": "error",
+                                "file": os.path.basename(bundle),
+                                "line": 0,
+                                "msg": f"Parameter `{nm}` display text `{val_txt}` failed rounding check — {reason}.",
+                            })
+                            break
+        except Exception:
+            pass
+
+    kept, suppressed = _apply_accepted(issues, accepted)
+    errs = [i for i in kept if i["severity"] == "error"]
+    clean = len(errs) == 0
+    res = {
+        "check": "ui-value-formatting",
+        "files_scanned": len(prod_files),
+        "pictures_scanned": len(_expand_pictures(pictures)),
+        "errors": len(errs),
+        "warnings": 0,
+        "suppressed": len(suppressed),
+        "suppressed_hardware_dials": suppressed_hw,
+        "pass": clean,
+        "issues": kept,
+    }
+    json.dump(res, open(os.path.join(out_dir, "ui-value-formatting.json"), "w"), indent=2)
+    lines = [
+        f"# UI Value Formatting Audit: {'PASS' if clean else 'FAIL'}",
+        f"Scanned {len(prod_files)} source files, {res['pictures_scanned']} pictures. {len(errs)} errors.",
+        "",
+    ]
+    for iss in kept:
+        lines.append(f"- **[ERROR]** `{iss['kind']}`: {iss['msg']}")
+    if not kept:
+        lines.append("- Clean: all `%`, `dB`, `ms`, `Hz`, `kHz`, `BPM`, `s`, `:1` readouts cleanly rounded.")
+    else:
+        lines.append("")
+        lines.append("> Tip: Drop in `AIM Benchmark/0.12.0/blocks/DaneNumbers.h` (`dane::TidyFloat`) to satisfy Dane's 3-digit + unit + `+dB` rules without changing parameter IDs, ranges, or sound.")
+    open(os.path.join(out_dir, "UI-VALUE-FORMATTING.md"), "w").write("\n".join(lines) + "\n")
+    return res
+
+
+def main_ui_value_formatting(argv):
+    ap = argparse.ArgumentParser(prog="aim-bench ui-value-formatting")
+    ap.add_argument("--source")
+    ap.add_argument("--pictures", nargs="*")
+    ap.add_argument("--bundle")
+    ap.add_argument("--accepted-hardware-dial", action="append", default=[])
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    res = audit_ui_value_formatting(
+        a.out,
+        source_dir=a.source,
+        pictures=a.pictures,
+        bundle=a.bundle,
+        accepted_hardware_dials=a.accepted_hardware_dial,
+    )
+    print(f"[ui-value-formatting] {'PASS' if res['pass'] else 'FAIL'} ({res['errors']} err) -> {a.out}/UI-VALUE-FORMATTING.md")
+    return 0 if res["pass"] else 1
+
+
+# ------------------------------------------------------------------ 10. UI-SECTION-CONSISTENCY (2026-12-17)
+def _is_move_panel_ui(rel, stripped):
+    """Detect genuine MOVE / Modulation popover/panel UI implementations (excluding compact LFO pills and status string helpers)."""
+    has_modes = sum(1 for tok in ("RANDOM", "PATTERN", "HUMAN", "PUSH") if re.search(rf'"{tok}"', stripped))
+    if has_modes < 3:
+        return False
+    # Exclude compact LFO deviation pill strip {"OFF", "RANDOM", "PATTERN", "HUMAN"}
+    if re.search(r'"OFF"\s*,\s*"RANDOM"\s*,\s*"PATTERN"\s*,\s*"HUMAN"', stripped) and not re.search(r'(STEPS|Draw below)', stripped):
+        return False
+    has_panel_controls = bool(re.search(
+        r'("STEPS"|"\d+\s+STEPS"|"Draw below"|"1/4"|"1/8"|\b(?:rateNames|modRateNames)\b|\brates\s*\(\s*\))',
+        stripped,
+    ))
+    looks_move_component = bool(re.search(r'(MoveBox|MovePanel|ModPanel|DaneMovementBox|PushMoveBox|ReverbMove|DelayMove)', rel, re.I))
+    return has_panel_controls or looks_move_component
+
+
+def audit_ui_section_consistency(out_dir, source_dir=None, pictures=None, accepted_deviations=None, accepted=None):
+    """Verify new sections reuse existing plugin standards (especially MOVE popover triggers/rates/steps) and ask Dane before deviating."""
+    os.makedirs(out_dir, exist_ok=True)
+    files = _walk_cpp(source_dir)
+    issues = []
+
+    prod_files = [
+        item for item in files
+        if not re.search(r"(^Tests/|Tools/|OriginalPluginForComparison|StudyEditor|ClickAll|Snap\.)", item[0])
+    ]
+    all_prod_code = "\n".join(item[4] for item in prod_files)
+
+    # Group matching .h/.hpp/.cpp/.inc units by directory+stem (so ModPanel.h + ModPanel.cpp count as one component)
+    units = {}
+    unit_order = []
+    for rel, _, _, _, stripped in prod_files:
+        stem = os.path.splitext(rel)[0]
+        if stem not in units:
+            units[stem] = {"rels": [], "code": []}
+            unit_order.append(stem)
+        units[stem]["rels"].append(rel)
+        units[stem]["code"].append(stripped)
+
+    # Identify MOVE UI implementations in source
+    move_files = []
+    for stem in unit_order:
+        merged_rel = units[stem]["rels"][0]
+        merged_code = "\n".join(units[stem]["code"])
+        if _is_move_panel_ui(merged_rel, merged_code):
+            move_files.append((merged_rel, merged_code))
+
+    rate_tokens = ("1/4", "1/8", "1/16", "1/32", "1/64", "1 BAR", "1/2", "1/1", "2/1", "4/1", "1/4D", "1/8D", "1/16D", "1/4T", "1/8T", "1/16T")
+    shared_has_sync = bool(re.search(r"\b(syncNames|modSyncNames)\b", all_prod_code))
+    shared_has_rates = bool(re.search(r"\b(rateNames|modRateNames|rates\s*\(\s*\))\b", all_prod_code))
+
+    canonical_panels = []
+    drifted_panels = []
+
+    for rel, stripped in move_files:
+        has_grid = bool(re.search(r'"GRID"', stripped))
+        has_audio = bool(re.search(r'"AUDIO"', stripped))
+        has_both = bool(re.search(r'"(?:AUDIO\s*\+\s*GRID|GRID\s*\+\s*AUDIO)"', stripped))
+        uses_sync_helper = bool(re.search(r"\b(syncNames|modSyncNames)\b", stripped)) and shared_has_sync
+        triggers_ok = (has_grid and has_audio and has_both) or uses_sync_helper
+
+        rate_hits = sum(1 for rtok in rate_tokens if re.search(rf'"{re.escape(rtok)}"', stripped) or re.search(r'"1/1"', stripped))
+        uses_rate_helper = bool(re.search(r"\b(rateNames|modRateNames|rates\s*\(\s*\))\b", stripped)) and shared_has_rates
+        rates_ok = rate_hits >= 5 or uses_rate_helper
+
+        has_rogue_draw_below = bool(re.search(r'"Draw below"', stripped, re.I))
+        has_rogue_cycle_steps = bool(re.search(r'"\d+\s+STEPS"', stripped)) and not bool(re.search(r"addItem", stripped))
+
+        # DepthControls-style ComboBox panels use rates() + ComboBox addItem("STEPS") without inline GRID/AUDIO buttons
+        is_combobox_depth_panel = bool(re.search(r"rate\.addItemList\s*\(\s*rates\s*\(\s*\)", stripped) and re.search(r"steps\.addItem", stripped))
+
+        reasons = []
+        if has_grid and not triggers_ok:
+            reasons.append("missing `AUDIO` and `AUDIO + GRID` trigger buttons (collapsed to `GRID` only)")
+        if (has_grid or has_rogue_draw_below or has_rogue_cycle_steps) and not is_combobox_depth_panel and not rates_ok:
+            reasons.append("collapsed rate selector instead of full direct rate pills (`1/4`..`1/64`, `1 BAR`, `1/2`)")
+        if has_rogue_draw_below:
+            reasons.append("ad-hoc placeholder label `\"Draw below\"` instead of standard `- N + STEPS` bar grid")
+        if has_rogue_cycle_steps:
+            reasons.append("single cycle `STEPS` pill (e.g. `8 STEPS`) instead of `-` / `+` stepper")
+
+        if reasons:
+            drifted_panels.append((rel, reasons))
+            issues.append({
+                "kind": "move-standard-drift",
+                "severity": "error",
+                "needs_approval": True,
+                "panel_id": rel,
+                "file": rel,
+                "line": 1,
+                "msg": (
+                    f"NEEDS_APPROVAL [ask Dane] (`{rel}`): MOVE panel drifts from the Dane Audio standard — "
+                    f"{'; '.join(reasons)}. Reuse the plugin's existing canonical MOVE component or ask Dane before shipping a different layout."
+                ),
+            })
+        elif triggers_ok and rates_ok:
+            canonical_panels.append(rel)
+
+    # Rule 2: Catch sections inventing their own separate non-standard MOVE panel when a canonical one already lives in the plugin
+    if len(move_files) >= 2 and canonical_panels and drifted_panels:
+        can_str = ", ".join(f"`{x}`" for x in canonical_panels[:3])
+        dup_targets = [x[0] for x in drifted_panels]
+        dup_str = ", ".join(f"`{x}`" for x in dup_targets[:3])
+        issues.append({
+            "kind": "section-duplicate-standard-ui",
+            "severity": "error",
+            "needs_approval": True,
+            "panel_id": "duplicate-move-panel",
+            "file": dup_targets[0],
+            "line": 1,
+            "msg": (
+                f"NEEDS_APPROVAL [ask Dane]: Plugin already has canonical MOVE standard ({can_str}), "
+                f"but another section built its own non-standard MOVE layout ({dup_str}). "
+                "Reuse the existing shared/canonical MOVE component instead of inventing a custom one — or ask Dane first and record approval in `accepted_deviations`."
+            ),
+        })
+
+    # Screenshot OCR checks for MOVE panels
+    for p in _expand_pictures(pictures):
+        o = _ocr_picture(p)
+        bname = os.path.basename(p)
+        texts = [(t.get("text") or "").strip() for t in o.get("texts", []) if (t.get("text") or "").strip()]
+        joined = " \n ".join(texts)
+        mode_hits = sum(1 for tok in ("RANDOM", "PATTERN", "HUMAN", "PUSH") if re.search(rf"\b{tok}\b", joined, re.I))
+        if mode_hits < 3:
+            continue
+
+        has_grid_ocr = any(re.search(r"\bGRID\b", tx, re.I) for tx in texts)
+        has_audio_ocr = any(re.search(r"\bAUDIO\b", tx, re.I) for tx in texts)
+        rate_ocr_hits = sum(
+            1 for rtok in rate_tokens
+            if any(rtok.lower() in tx.lower() for tx in texts)
+        )
+        has_draw_below = any("draw below" in tx.lower() for tx in texts)
+        has_cycle_steps = any(re.match(r"^\d+\s+STEPS$", tx, re.I) for tx in texts)
+
+        if has_grid_ocr and not has_audio_ocr:
+            issues.append({
+                "kind": "move-standard-ocr-triggers",
+                "severity": "error",
+                "needs_approval": True,
+                "panel_id": bname,
+                "file": bname,
+                "line": 0,
+                "msg": (
+                    f"NEEDS_APPROVAL [ask Dane] (`{bname}`): Open MOVE panel shows `GRID` without `AUDIO` / `AUDIO + GRID` "
+                    "(trigger selector collapsed instead of matching standard MOVE panel)."
+                ),
+            })
+        if rate_ocr_hits < 3:
+            issues.append({
+                "kind": "move-standard-ocr-rates",
+                "severity": "error",
+                "needs_approval": True,
+                "panel_id": bname,
+                "file": bname,
+                "line": 0,
+                "msg": (
+                    f"NEEDS_APPROVAL [ask Dane] (`{bname}`): Open MOVE panel shows only {rate_ocr_hits} rate label(s) "
+                    "instead of the standard multi-rate buttons (`1/4`, `1/8`, `1/16`, `1/32`, `1/64`, `1 BAR`, `1/2`)."
+                ),
+            })
+        if has_draw_below or has_cycle_steps:
+            why = []
+            if has_draw_below:
+                why.append('`Draw below`')
+            if has_cycle_steps:
+                why.append('single cycle `N STEPS` pill')
+            issues.append({
+                "kind": "move-standard-ocr-drift",
+                "severity": "error",
+                "needs_approval": True,
+                "panel_id": bname,
+                "file": bname,
+                "line": 0,
+                "msg": (
+                    f"NEEDS_APPROVAL [ask Dane] (`{bname}`): MOVE panel invented non-standard controls ({', '.join(why)}) "
+                    "instead of reusing the plugin's canonical MOVE layout."
+                ),
+            })
+
+    dev_rxs = [re.compile(x["match"] if isinstance(x, dict) else str(x), re.I) for x in (accepted_deviations or [])]
+    filtered = []
+    suppressed = []
+    for iss in issues:
+        if any(rx.search(iss["msg"]) or rx.search(iss.get("file", "")) or rx.search(iss.get("kind", "")) for rx in dev_rxs):
+            suppressed.append(iss)
+        else:
+            filtered.append(iss)
+    kept, acc_sup = _apply_accepted(filtered, accepted)
+    suppressed.extend(acc_sup)
+
+    errs = [i for i in kept if i["severity"] == "error"]
+    clean = len(errs) == 0
+    res = {
+        "check": "ui-section-consistency",
+        "files_scanned": len(prod_files),
+        "move_panels_found": [r for r, _ in move_files],
+        "pictures_scanned": len(_expand_pictures(pictures)),
+        "errors": len(errs),
+        "warnings": 0,
+        "suppressed": len(suppressed),
+        "pass": clean,
+        "issues": kept,
+    }
+    json.dump(res, open(os.path.join(out_dir, "ui-section-consistency.json"), "w"), indent=2)
+    lines = [
+        f"# UI Section Consistency Audit: {'PASS' if clean else 'FAIL'}",
+        f"Scanned {len(prod_files)} source files, {res['pictures_scanned']} pictures. Found {len(move_files)} MOVE panel file(s). {len(errs)} errors.",
+        "",
+    ]
+    for iss in kept:
+        lines.append(f"- **[ERROR]** `{iss['kind']}`: {iss['msg']}")
+    if not kept:
+        lines.append("- Clean: all MOVE panels & added sections match the plugin's existing standard.")
+    open(os.path.join(out_dir, "UI-SECTION-CONSISTENCY.md"), "w").write("\n".join(lines) + "\n")
+    return res
+
+
+def main_ui_section_consistency(argv):
+    ap = argparse.ArgumentParser(prog="aim-bench ui-section-consistency")
+    ap.add_argument("--source")
+    ap.add_argument("--pictures", nargs="*")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    res = audit_ui_section_consistency(a.out, source_dir=a.source, pictures=a.pictures)
+    print(f"[ui-section-consistency] {'PASS' if res['pass'] else 'FAIL'} ({res['errors']} err) -> {a.out}/UI-SECTION-CONSISTENCY.md")
+    return 0 if res["pass"] else 1
+
+
+# ------------------------------------------------------------------ 11. UI-TEXT-ALIGNMENT (2026-12-17)
+def check_button_text_alignment(pic_path, ocr_data=None):
+    """Detect button/pill labels jammed against an edge or off-center inside their pill box."""
+    try:
+        from PIL import Image
+        import numpy as np
+        arr = np.asarray(Image.open(pic_path).convert("RGB"), dtype=np.float32)
+    except Exception:
+        return []
+    ocr = ocr_data if ocr_data is not None else _ocr_picture(pic_path)
+    H, W, _ = arr.shape
+    texts = ocr.get("texts", [])
+    findings = []
+    bname = os.path.basename(pic_path)
+
+    for idx, t in enumerate(texts):
+        txt = (t.get("text") or "").strip()
+        if len(txt) < 2:
+            continue
+        tx0, ty0, tw, th = int(round(t["x"])), int(round(t["y"])), int(round(t["w"])), int(round(t["h"]))
+        tx1, ty1 = tx0 + tw, ty0 + th
+        if th < 7 or tw < 12 or ty0 < 4 or ty1 >= H - 4:
+            continue
+
+        pad_v = max(3, min(8, th // 3))
+        y_up0, y_up1 = max(0, ty0 - pad_v - 2), max(1, ty0 - 2)
+        y_dn0, y_dn1 = min(H - 1, ty1 + 2), min(H, ty1 + pad_v + 2)
+        x_s0, x_s1 = max(0, tx0 + 2), min(W, tx1 - 2)
+        if x_s1 <= x_s0 + 4 or y_up1 <= y_up0 or y_dn1 <= y_dn0:
+            continue
+        strip_up = arr[y_up0:y_up1, x_s0:x_s1].reshape(-1, 3)
+        strip_dn = arr[y_dn0:y_dn1, x_s0:x_s1].reshape(-1, 3)
+        bg_up = np.median(strip_up, axis=0)
+        bg_dn = np.median(strip_dn, axis=0)
+        if float(np.max(np.abs(bg_up - bg_dn))) > 22.0:
+            continue
+        bg = 0.5 * (bg_up + bg_dn)
+        if float(np.median(np.abs(strip_up - bg_up))) > 10.0 or float(np.median(np.abs(strip_dn - bg_dn))) > 10.0:
+            continue
+
+        def row_pair_ok(x):
+            u_ok = float(np.max(np.abs(arr[y_up0:y_up1, x].mean(axis=0) - bg_up))) <= 16.0
+            d_ok = float(np.max(np.abs(arr[y_dn0:y_dn1, x].mean(axis=0) - bg_dn))) <= 16.0
+            return u_ok and d_ok
+
+        seed_x = None
+        for sx in range(max(0, (tx0 + tx1) // 2), min(W - 1, tx1)):
+            if row_pair_ok(sx):
+                seed_x = sx
+                break
+        if seed_x is None:
+            continue
+        px0 = seed_x
+        while px0 > 0 and row_pair_ok(px0 - 1):
+            px0 -= 1
+        px1 = seed_x
+        while px1 < W - 1 and row_pair_ok(px1 + 1):
+            px1 += 1
+        pw = px1 - px0
+        if pw < tw + 2 or pw > min(W * 0.55, max(tw * 3.5, 420)) or px0 <= 1 or px1 >= W - 2:
+            continue
+
+        probe_xs = [x for x in range(px0 + 4, px1 - 4, max(1, pw // 12)) if not (tx0 - 2 <= x <= tx1 + 2)]
+        if not probe_xs:
+            probe_xs = [seed_x]
+
+        def row_ok_y(y, ref_bg):
+            vals = arr[y, probe_xs]
+            return float(np.median(np.max(np.abs(vals - ref_bg), axis=1))) <= 16.0
+
+        py0 = y_up0
+        while py0 > 0 and row_ok_y(py0 - 1, bg_up):
+            py0 -= 1
+        py1 = y_dn1 - 1
+        while py1 < H - 1 and row_ok_y(py1 + 1, bg_dn):
+            py1 += 1
+        ph = py1 - py0
+        if ph < th + 4 or ph > max(90, int(th * 3.5)):
+            continue
+
+        out_l = arr[max(py0 + 2, y_up0):min(py1 - 2, y_dn1), max(0, px0 - 6):max(1, px0 - 1)]
+        out_r = arr[max(py0 + 2, y_up0):min(py1 - 2, y_dn1), min(W - 1, px1 + 2):min(W, px1 + 7)]
+        brd_l = arr[max(py0 + 2, y_up0):min(py1 - 2, y_dn1), max(0, px0 - 3):max(1, px0 + 1)]
+        brd_r = arr[max(py0 + 2, y_up0):min(py1 - 2, y_dn1), min(W - 1, px1 - 1):min(W, px1 + 3)]
+        if out_l.size == 0 or out_r.size == 0:
+            continue
+        diff_l = float(np.max(np.abs(np.median(out_l.reshape(-1, 3), axis=0) - bg)))
+        diff_r = float(np.max(np.abs(np.median(out_r.reshape(-1, 3), axis=0) - bg)))
+        bdiff_l = float(np.max(np.abs(brd_l - bg))) if brd_l.size else 0.0
+        bdiff_r = float(np.max(np.abs(brd_r - bg))) if brd_r.size else 0.0
+        if min(max(diff_l, bdiff_l * 0.8), max(diff_r, bdiff_r * 0.8)) < 12.0:
+            continue
+
+        other_inside = False
+        for j, o in enumerate(texts):
+            if j == idx:
+                continue
+            ocx = o["x"] + o["w"] * 0.5
+            ocy = o["y"] + o["h"] * 0.5
+            if px0 <= ocx <= px1 and py0 <= ocy <= py1:
+                other_inside = True
+                break
+        if other_inside:
+            continue
+
+        left_pad = tx0 - px0
+        right_pad = px1 - tx1
+        top_pad = ty0 - py0
+        bot_pad = py1 - ty1
+        free_x = left_pad + right_pad
+        asym_x = abs(left_pad - right_pad)
+
+        er_y0, er_y1 = py0 + 4, py1 - 4
+        has_icon_on_empty_side = False
+        if er_y1 > er_y0:
+            if left_pad < right_pad:
+                ex0, ex1 = min(W - 1, tx1 + 4), max(0, px1 - 3)
+            else:
+                ex0, ex1 = min(W - 1, px0 + 3), max(0, tx0 - 4)
+            if ex1 > ex0:
+                empty_region = arr[er_y0:er_y1, ex0:ex1]
+                er_diff = np.max(np.abs(empty_region - bg), axis=2)
+                if int((er_diff >= 35.0).sum()) >= max(8, int(th * 0.6)):
+                    has_icon_on_empty_side = True
+        if has_icon_on_empty_side:
+            continue
+
+        edge_jam = min(left_pad, right_pad) <= max(2, int(0.10 * th)) and max(left_pad, right_pad) >= max(14, int(0.65 * th))
+        off_center = (
+            free_x >= max(20, int(0.9 * th))
+            and asym_x >= max(16, int(0.75 * th))
+            and (max(0, min(left_pad, right_pad)) / max(1.0, max(left_pad, right_pad)) < 0.30)
+        )
+        vert_off = min(top_pad, bot_pad) <= 1 and max(top_pad, bot_pad) >= max(8, int(0.45 * th))
+
+        box = {"x": px0, "y": py0, "w": pw, "h": ph, "text": txt, "left_pad": left_pad, "right_pad": right_pad, "top_pad": top_pad, "bot_pad": bot_pad}
+        if edge_jam:
+            findings.append((
+                "button-text-edge-collision",
+                f"{bname}: pill/button `{txt}` touches its border (left_pad={left_pad}px, right_pad={right_pad}px in {pw}x{ph}px box) — center label inside component bounds.",
+                box,
+            ))
+        elif off_center:
+            findings.append((
+                "button-text-off-center",
+                f"{bname}: pill/button `{txt}` is off-center horizontally (left_pad={left_pad}px vs right_pad={right_pad}px, asym={asym_x}px).",
+                box,
+            ))
+        elif vert_off:
+            findings.append((
+                "button-text-vertical-off-center",
+                f"{bname}: pill/button `{txt}` is off-center vertically (top_pad={top_pad}px vs bot_pad={bot_pad}px).",
+                box,
+            ))
+    return findings
+
+
+def audit_ui_text_alignment(out_dir, source_dir=None, pictures=None, accepted=None):
+    """Detect off-center or edge-colliding text inside pill/button controls across screenshots (and left-justified button draws in source)."""
+    os.makedirs(out_dir, exist_ok=True)
+    files = _walk_cpp(source_dir)
+    issues = []
+    crops = []
+
+    prod_files = [
+        item for item in files
+        if not re.search(r"(^Tests/|Tools/|OriginalPluginForComparison|StudyEditor|ClickAll|Snap\.)", item[0])
+    ]
+    left_btn_rx = re.compile(r"(?:drawButtonText|drawToggleButton|paintButton|drawFittedText)[\s\S]{0,180}Justification::(?:centredLeft|left)\b")
+    menu_ctx_rx = re.compile(r"(menu|popup|dropdown|combo|row|list|preset|tree|tooltip)", re.I)
+    for rel, _, _, _, stripped in prod_files:
+        if menu_ctx_rx.search(rel):
+            continue
+        m = left_btn_rx.search(stripped)
+        if m:
+            lno = stripped[:m.start()].count("\n") + 1
+            win = "\n".join(stripped.splitlines()[max(0, lno - 4):lno + 6])
+            if not menu_ctx_rx.search(win):
+                issues.append({
+                    "kind": "button-left-justified-source",
+                    "severity": "warning",
+                    "file": rel,
+                    "line": lno,
+                    "msg": f"`{rel}:{lno}` uses `Justification::centredLeft`/`left` inside a button draw routine — verify pill/button labels use `Justification::centred`.",
+                })
+
+    pics = _expand_pictures(pictures)
+    for pp in pics:
+        for kind, msg, box in check_button_text_alignment(pp):
+            issues.append({
+                "kind": kind,
+                "severity": "error",
+                "file": os.path.basename(pp),
+                "line": int(box["y"]),
+                "msg": msg,
+            })
+            crops.append((pp, box))
+
+    if crops:
+        try:
+            from PIL import Image, ImageDraw
+            tiles = []
+            for p, t in crops[:30]:
+                im = Image.open(p).convert("RGB")
+                x, y, w, h = t["x"], t["y"], t["w"], t["h"]
+                pad = 32
+                c = im.crop((max(0, int(x - pad)), max(0, int(y - pad)), min(im.width, int(x + w + pad)), min(im.height, int(y + h + pad))))
+                dr = ImageDraw.Draw(c)
+                dr.rectangle([min(pad, x), min(pad, y), min(pad, x) + w, min(pad, y) + h], outline=(255, 50, 50), width=2)
+                tiles.append(c)
+            if tiles:
+                W = min(1400, max(t.width for t in tiles))
+                H = sum(t.height + 8 for t in tiles)
+                sheet = Image.new("RGB", (W, H), (14, 14, 16))
+                yy = 0
+                for tl in tiles:
+                    sheet.paste(tl, (0, yy))
+                    yy += tl.height + 8
+                sheet.save(os.path.join(out_dir, "findings.png"))
+        except Exception:
+            pass
+
+    kept, suppressed = _apply_accepted(issues, accepted)
+    errs = [i for i in kept if i["severity"] == "error"]
+    warns = [i for i in kept if i["severity"] == "warning"]
+    clean = len(errs) == 0
+    res = {
+        "check": "ui-text-alignment",
+        "files_scanned": len(prod_files),
+        "pictures_scanned": len(pics),
+        "errors": len(errs),
+        "warnings": len(warns),
+        "suppressed": len(suppressed),
+        "pass": clean,
+        "issues": kept,
+    }
+    json.dump(res, open(os.path.join(out_dir, "ui-text-alignment.json"), "w"), indent=2)
+    lines = [
+        f"# UI Text Alignment Audit: {'PASS' if clean else 'FAIL'}",
+        f"Scanned {len(prod_files)} source files, {len(pics)} pictures. {len(errs)} errors, {len(warns)} warnings.",
+        "",
+    ]
+    for iss in kept:
+        tag = "[WARNING]" if iss["severity"] == "warning" else "[ERROR]"
+        lines.append(f"- **{tag}** `{iss['kind']}`: {iss['msg']}")
+    if not kept:
+        lines.append("- Clean: all detected pill/button labels are centered with balanced padding.")
+    open(os.path.join(out_dir, "UI-TEXT-ALIGNMENT.md"), "w").write("\n".join(lines) + "\n")
+    return res
+
+
+def main_ui_text_alignment(argv):
+    ap = argparse.ArgumentParser(prog="aim-bench ui-text-alignment")
+    ap.add_argument("--source")
+    ap.add_argument("--pictures", nargs="*")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    res = audit_ui_text_alignment(a.out, source_dir=a.source, pictures=a.pictures)
+    print(f"[ui-text-alignment] {'PASS' if res['pass'] else 'FAIL'} ({res['errors']} err, {res['warnings']} warn) -> {a.out}/UI-TEXT-ALIGNMENT.md")
     return 0 if res["pass"] else 1

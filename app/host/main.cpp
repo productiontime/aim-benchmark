@@ -82,6 +82,7 @@ int main (int argc, char** argv)
             o->setProperty ("index", i); o->setProperty ("name", q->getName (128));
             o->setProperty ("default", q->getDefaultValue()); o->setProperty ("text", q->getCurrentValueAsText());
             o->setProperty ("steps", q->getNumSteps());
+            o->setProperty ("label", q->getLabel());
             Array<var> scale; for (int k = 0; k <= 10; ++k) scale.add (q->getText (k / 10.0f, 64)); o->setProperty ("scale", scale);
             list.add (var (o.get()));
         }
