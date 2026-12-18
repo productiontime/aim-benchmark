@@ -2976,3 +2976,395 @@ def main_ui_control_readouts(argv):
     )
     print(f"[ui-control-readouts] {'PASS' if res['pass'] else 'FAIL'} ({res['errors']} err) -> {a.out}/UI-CONTROL-READOUTS.md")
     return 0 if res["pass"] else 1
+
+
+# ------------------------------------------------------------------ 13. REF-PARITY (2026-12-17)
+_REF_PARITY_STOPWORDS = {"the", "a", "an", "to", "of", "in", "on", "for", "with", "into", "your", "all"}
+_REF_PARITY_BOILERPLATE = {
+    "activate", "demo", "trial", "register", "buy now", "license", "unlicensed",
+    "catapult audio", "ok", "cancel", "close", "yes", "no", "on", "off",
+}
+_REF_PARITY_IDLE_PHRASES = (
+    "drop wav", "drop audio", "waiting for audio", "no audio captured",
+    "load a file to begin", "click capture to start",
+)
+_REF_PARITY_VALUE_RX = re.compile(
+    r"^(?:[+-]?\d+(?:[.,:]\d+)?\s*(?:%|db|ms|s|hz|khz|x|st|bars?|bpm)?|\d+/\d+|bar\.?\s*\d+)$",
+    re.IGNORECASE,
+)
+
+
+def _norm_ref_label(text):
+    s = re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+    return s
+
+
+def _sig_words(norm_text):
+    ws = [w for w in norm_text.split() if len(w) >= 2 and w not in _REF_PARITY_STOPWORDS]
+    return ws if ws else [w for w in norm_text.split() if w]
+
+
+def _extract_ui_feature_tokens(pic_path):
+    """Extract normalized UI control/feature labels from a screenshot via ImgTool/.ocr.json."""
+    ocr = _ocr_picture(pic_path)
+    items = []
+    seen = set()
+    for t in ocr.get("texts", []):
+        raw = re.sub(r"\s+", " ", str(t.get("text") or "")).strip()
+        if len(raw) < 2:
+            continue
+        # Skip window title breadcrumbs / file paths (e.g. "Throw-On/6-BrieVOX - ... (ACTUAL)")
+        if ("/" in raw and len(raw) > 12 and not raw.endswith(")") and "1/" not in raw) or "(actual)" in raw.lower():
+            continue
+        # Skip DAW session counters like "Vocal, 0:34.9, 3 Throws..."
+        if re.search(r"\b\d+:\d{2}(?:\.\d+)?\b", raw):
+            continue
+        # Split combined rows cleanly only if pipe/bullet separated; keep button phrases intact
+        norm = _norm_ref_label(raw)
+        if not norm or len(norm) < 2:
+            continue
+        if norm in _REF_PARITY_BOILERPLATE or raw.lower().startswith("by "):
+            continue
+        if _REF_PARITY_VALUE_RX.match(raw) or _REF_PARITY_VALUE_RX.match(norm):
+            continue
+        # Pure numbers / short noise tokens
+        if re.fullmatch(r"[\d\W]+", norm):
+            continue
+        if norm in seen:
+            continue
+        seen.add(norm)
+        items.append({
+            "label": raw,
+            "norm": norm,
+            "words": _sig_words(norm),
+            "x": t.get("x", 0),
+            "y": t.get("y", 0),
+            "w": t.get("w", 0),
+            "h": t.get("h", 0),
+            "source": os.path.basename(pic_path),
+        })
+    return items, ocr
+
+
+def _match_feature_label(candidate_norms_and_words, target_labels):
+    """Return True if any normalized target label is satisfied by OCR candidate labels."""
+    all_norms = [c["norm"] for c in candidate_norms_and_words]
+    joined = " " + " ".join(all_norms) + " "
+    for lbl in target_labels:
+        nt = _norm_ref_label(lbl)
+        if not nt:
+            continue
+        if nt in all_norms or f" {nt} " in joined:
+            return True
+        tw = _sig_words(nt)
+        for c in candidate_norms_and_words:
+            cn = c["norm"]
+            cw = set(c["words"])
+            if len(nt) >= 5 and (nt in cn or (len(cn) >= 5 and cn in nt)):
+                return True
+            if tw and all(w in cw for w in tw):
+                return True
+    return False
+
+
+def _collect_cpp_string_literals(source_dir):
+    if not source_dir or not os.path.isdir(source_dir):
+        return ""
+    chunks = []
+    for _, _, _, lines, _ in _walk_cpp(source_dir):
+        for ln in lines:
+            for m in re.finditer(r'"([^"\\]*(?:\\.[^"\\]*)*)"', ln):
+                chunks.append(_norm_ref_label(m.group(1)))
+    return " " + " ".join(chunks) + " "
+
+
+def _render_ref_parity_sheet(out_path, ref_pics, our_pics, coverage, missing_count, passed):
+    try:
+        from PIL import Image, ImageDraw
+    except Exception:
+        return None
+    if not ref_pics or not our_pics:
+        return None
+    try:
+        im_r = Image.open(ref_pics[0]).convert("RGB")
+        im_o = Image.open(our_pics[0]).convert("RGB")
+    except Exception:
+        return None
+    target_h = max(360, min(680, max(im_r.height, im_o.height)))
+    rw = max(240, int(round(im_r.width * (target_h / max(1, im_r.height)))))
+    ow = max(240, int(round(im_o.width * (target_h / max(1, im_o.height)))))
+    im_r = im_r.resize((rw, target_h), Image.Resampling.BILINEAR)
+    im_o = im_o.resize((ow, target_h), Image.Resampling.BILINEAR)
+    hdr = 54
+    gap = 16
+    sheet = Image.new("RGB", (rw + ow + gap * 3, target_h + hdr + gap), (18, 21, 28))
+    d = ImageDraw.Draw(sheet)
+    status_col = (56, 189, 108) if passed else (235, 82, 82)
+    d.rectangle([0, 0, sheet.width, hdr], fill=(28, 32, 42))
+    d.rectangle([0, hdr - 3, sheet.width, hdr], fill=status_col)
+    status_txt = "PASS" if passed else "FAIL"
+    d.text((14, 10), f"REF-PARITY {status_txt} | feature coverage: {coverage * 100:.0f}% | missing: {missing_count}", fill=status_col)
+    d.text((gap, 32), f"REFERENCE ({os.path.basename(ref_pics[0])})", fill=(210, 218, 230))
+    d.text((gap * 2 + rw, 32), f"CANDIDATE / OURS ({os.path.basename(our_pics[0])})", fill=(210, 218, 230))
+    sheet.paste(im_r, (gap, hdr))
+    sheet.paste(im_o, (gap * 2 + rw, hdr))
+    sheet.save(out_path)
+    return out_path
+
+
+def audit_ref_parity(
+    out_dir,
+    ref_pictures=None,
+    our_pictures=None,
+    inventory_path=None,
+    source_dir=None,
+    accepted_omissions=None,
+    min_coverage=0.70,
+    extract_inventory_path=None,
+):
+    """Compare populated-state UI screenshots of reference vs ours and enforce ref-inventory completeness."""
+    os.makedirs(out_dir, exist_ok=True)
+    ref_pics = _expand_pictures(ref_pictures)
+    our_pics = _expand_pictures(our_pictures)
+    accepted_norm = {_norm_ref_label(x) for x in (accepted_omissions or []) if _norm_ref_label(x)}
+
+    ref_features = []
+    seen_ref = set()
+    ref_idle_hits = []
+    for p in ref_pics:
+        feats, ocr = _extract_ui_feature_tokens(p)
+        raw_blob = " ".join(str(t.get("text") or "").lower() for t in ocr.get("texts", []))
+        if any(ph in raw_blob for ph in _REF_PARITY_IDLE_PHRASES) and len(feats) < 6:
+            ref_idle_hits.append(os.path.basename(p))
+        for f in feats:
+            if f["norm"] not in seen_ref:
+                seen_ref.add(f["norm"])
+                ref_features.append(f)
+
+    if extract_inventory_path:
+        inv_obj = {
+            "reference_product": "",
+            "populated_state_proof": "",
+            "ref_pictures": ref_pics,
+            "features": [
+                {
+                    "id": f"FEAT-{idx:02d}",
+                    "label": f["label"],
+                    "source": f["source"],
+                    "status": "pending",
+                    "our_label": "",
+                    "reason": "",
+                }
+                for idx, f in enumerate(ref_features, 1)
+            ],
+        }
+        os.makedirs(os.path.dirname(os.path.abspath(extract_inventory_path)), exist_ok=True)
+        json.dump(inv_obj, open(extract_inventory_path, "w"), indent=2)
+        res = {
+            "check": "ref-parity",
+            "mode": "extract",
+            "pass": len(ref_features) >= 4 and not ref_idle_hits,
+            "errors": 0 if (len(ref_features) >= 4 and not ref_idle_hits) else 1,
+            "warnings": 0,
+            "extracted": len(ref_features),
+            "inventory": os.path.abspath(extract_inventory_path),
+            "issues": [],
+        }
+        if len(ref_features) < 4 or ref_idle_hits:
+            res["issues"].append({
+                "severity": "error",
+                "kind": "REF_IDLE_ONLY",
+                "msg": f"Reference capture only shows {len(ref_features)} controls — capture populated/post-capture state before extracting.",
+            })
+        json.dump(res, open(os.path.join(out_dir, "ref-parity.json"), "w"), indent=2)
+        return res
+
+    issues = []
+    if not ref_pics:
+        issues.append({"severity": "error", "kind": "NO_REF_PICTURES", "msg": "No reference pictures supplied (--ref-pictures)."})
+    if not our_pics:
+        issues.append({"severity": "error", "kind": "NO_OUR_PICTURES", "msg": "No candidate/our pictures supplied (--our-pictures)."})
+
+    our_features = []
+    seen_our = set()
+    our_idle_hits = []
+    for p in our_pics:
+        feats, ocr = _extract_ui_feature_tokens(p)
+        raw_blob = " ".join(str(t.get("text") or "").lower() for t in ocr.get("texts", []))
+        if any(ph in raw_blob for ph in _REF_PARITY_IDLE_PHRASES) and len(feats) < 6:
+            our_idle_hits.append(os.path.basename(p))
+        for f in feats:
+            if f["norm"] not in seen_our:
+                seen_our.add(f["norm"])
+                our_features.append(f)
+
+    if ref_pics and (len(ref_features) < 4 or ref_idle_hits):
+        issues.append({
+            "severity": "error",
+            "kind": "REF_IDLE_ONLY",
+            "msg": f"Reference capture looks idle/unpopulated ({len(ref_features)} UI labels found); load audio and capture active workspace.",
+        })
+    if our_pics and (len(our_features) < 4 or our_idle_hits):
+        issues.append({
+            "severity": "error",
+            "kind": "OUR_IDLE_ONLY",
+            "msg": f"Candidate capture looks idle/unpopulated ({len(our_features)} UI labels found); load audio and capture active workspace.",
+        })
+
+    cpp_blob = _collect_cpp_string_literals(source_dir)
+    inv_aliases = {}
+    inv_accepted = set()
+    if inventory_path:
+        if not os.path.isfile(inventory_path):
+            issues.append({"severity": "error", "kind": "INVENTORY_NOT_FOUND", "msg": f"Inventory file missing: {inventory_path}"})
+        else:
+            try:
+                inv = json.load(open(inventory_path, encoding="utf-8"))
+            except Exception as e:
+                inv = {}
+                issues.append({"severity": "error", "kind": "INVENTORY_INVALID_JSON", "msg": f"Could not parse inventory JSON: {e}"})
+            if isinstance(inv, dict):
+                if not str(inv.get("populated_state_proof", "")).strip():
+                    issues.append({
+                        "severity": "error",
+                        "kind": "INVENTORY_MISSING_PROOF",
+                        "msg": "ref-inventory.json is missing `populated_state_proof` describing how the active post-capture state was captured.",
+                    })
+                rows = inv.get("features") or []
+                if not rows:
+                    issues.append({"severity": "error", "kind": "INVENTORY_EMPTY", "msg": "ref-inventory.json has no `features` entries."})
+                for row in rows:
+                    fid = row.get("id") or row.get("label") or "?"
+                    lbl = str(row.get("label") or "").strip()
+                    st = str(row.get("status") or "pending").strip().lower()
+                    our_lbl = str(row.get("our_label") or "").strip()
+                    reason = str(row.get("reason") or "").strip()
+                    offscreen = bool(row.get("offscreen_state", False))
+                    if lbl and our_lbl:
+                        inv_aliases.setdefault(_norm_ref_label(lbl), []).append(our_lbl)
+                    if st not in ("implemented", "intentionally_omitted", "intentionally_changed"):
+                        issues.append({
+                            "severity": "error",
+                            "kind": "INVENTORY_INCOMPLETE",
+                            "msg": f"Inventory item `{fid}` ({lbl}) still has status={st!r}; resolve every row before gate.",
+                        })
+                    elif st in ("intentionally_omitted", "intentionally_changed"):
+                        if not reason:
+                            issues.append({
+                                "severity": "error",
+                                "kind": "INVENTORY_MISSING_REASON",
+                                "msg": f"Inventory item `{fid}` ({lbl}) marked {st} needs a non-empty `reason`.",
+                            })
+                        elif lbl:
+                            inv_accepted.add(_norm_ref_label(lbl))
+                    elif st == "implemented" and lbl:
+                        targets = [our_lbl or lbl]
+                        if our_lbl and lbl != our_lbl:
+                            targets.append(lbl)
+                        matched_ocr = (not offscreen) and bool(our_features) and _match_feature_label(our_features, targets)
+                        matched_src = bool(cpp_blob) and any(_norm_ref_label(t) in cpp_blob for t in targets if _norm_ref_label(t))
+                        if (not offscreen and our_features and not matched_ocr) or (offscreen and cpp_blob and not matched_src):
+                            issues.append({
+                                "severity": "error",
+                                "kind": "INVENTORY_CLAIMED_BUT_MISSING",
+                                "msg": f"Inventory claims `{fid}` ({lbl} -> {our_lbl or lbl}) is implemented, but it was not found in our captures/source.",
+                            })
+
+    matched = []
+    omitted_ok = []
+    missing = []
+    for f in ref_features:
+        fnorm = f["norm"]
+        if fnorm in accepted_norm or fnorm in inv_accepted:
+            omitted_ok.append(f["label"])
+            continue
+        targets = [f["label"]] + inv_aliases.get(fnorm, [])
+        if _match_feature_label(our_features, targets):
+            matched.append(f["label"])
+        else:
+            missing.append(f["label"])
+
+    total_ref = len(ref_features)
+    covered = len(matched) + len(omitted_ok)
+    coverage = (covered / total_ref) if total_ref > 0 else 0.0
+    if total_ref >= 4 and our_features and coverage < float(min_coverage):
+        preview = ", ".join(missing[:14]) + (f" (+{len(missing) - 14} more)" if len(missing) > 14 else "")
+        issues.append({
+            "severity": "error",
+            "kind": "REF_PARITY_LOW_COVERAGE",
+            "msg": f"Reference parity {coverage * 100:.0f}% ({covered}/{total_ref}) is below required {min_coverage * 100:.0f}%. Missing from our build: {preview}",
+        })
+
+    errs = [x for x in issues if x["severity"] == "error"]
+    warns = [x for x in issues if x["severity"] == "warning"]
+    passed = len(errs) == 0
+    sheet_path = _render_ref_parity_sheet(
+        os.path.join(out_dir, "ref-parity-sheet.png"),
+        ref_pics,
+        our_pics,
+        coverage,
+        len(missing),
+        passed,
+    )
+    res = {
+        "check": "ref-parity",
+        "pass": passed,
+        "errors": len(errs),
+        "warnings": len(warns),
+        "coverage": round(coverage, 3),
+        "min_coverage": float(min_coverage),
+        "ref_feature_count": total_ref,
+        "our_feature_count": len(our_features),
+        "matched_features": matched,
+        "accepted_omissions": omitted_ok,
+        "missing_features": missing,
+        "sheet": sheet_path,
+        "issues": issues,
+    }
+    json.dump(res, open(os.path.join(out_dir, "ref-parity.json"), "w"), indent=2)
+    lines = [
+        f"# Reference Active-State Parity Audit: {'PASS' if passed else 'FAIL'}",
+        f"Reference controls extracted: {total_ref} | Our build: {len(our_features)} | Coverage: {coverage * 100:.1f}% (min {min_coverage * 100:.0f}%).",
+        "",
+    ]
+    if errs:
+        lines.append("## Errors")
+        for iss in errs:
+            lines.append(f"- **[ERROR]** `{iss['kind']}`: {iss['msg']}")
+    if missing:
+        lines.append("")
+        lines.append("## Unmatched Reference Controls/Labels")
+        for m in missing:
+            lines.append(f"- `{m}`")
+    if not errs and not missing:
+        lines.append("- Clean: populated-state UI matches reference features cleanly.")
+    open(os.path.join(out_dir, "REF-PARITY.md"), "w").write("\n".join(lines) + "\n")
+    return res
+
+
+def main_ref_parity(argv):
+    ap = argparse.ArgumentParser(prog="aim-bench ref-parity")
+    ap.add_argument("--ref-pictures", nargs="*", required=True)
+    ap.add_argument("--our-pictures", nargs="*")
+    ap.add_argument("--inventory")
+    ap.add_argument("--source")
+    ap.add_argument("--accepted-omission", action="append", default=[])
+    ap.add_argument("--min-coverage", type=float, default=0.70)
+    ap.add_argument("--extract", help="Write starter ref-inventory.json to this path from --ref-pictures")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    res = audit_ref_parity(
+        a.out,
+        ref_pictures=a.ref_pictures,
+        our_pictures=a.our_pictures,
+        inventory_path=a.inventory,
+        source_dir=a.source,
+        accepted_omissions=a.accepted_omission,
+        min_coverage=a.min_coverage,
+        extract_inventory_path=a.extract,
+    )
+    if a.extract:
+        print(f"[ref-parity] extracted {res.get('extracted', 0)} controls -> {a.extract}")
+    else:
+        print(f"[ref-parity] {'PASS' if res['pass'] else 'FAIL'} (coverage={res['coverage']*100:.0f}%, missing={len(res['missing_features'])}, err={res['errors']}) -> {a.out}/REF-PARITY.md")
+    return 0 if res["pass"] else 1

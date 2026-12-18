@@ -635,6 +635,80 @@ def test_ui_control_readouts(td):
     print("PASS: ui-control-readouts + states.py live moving-number verification")
 
 
+def test_ref_parity(td):
+    """ref-parity: active-state capture extraction, missing feature fail, lying inventory fail, idle fail, and clean pass."""
+    from PIL import Image
+
+    rp_dir = os.path.join(td, "rp")
+    os.makedirs(rp_dir, exist_ok=True)
+    ref_p = os.path.join(rp_dir, "ref_active.png")
+    our_bad_p = os.path.join(rp_dir, "our_bad.png")
+    our_good_p = os.path.join(rp_dir, "our_good.png")
+    idle_p = os.path.join(rp_dir, "idle.png")
+    for p in (ref_p, our_bad_p, our_good_p, idle_p):
+        Image.new("RGB", (600, 360), (24, 28, 36)).save(p)
+
+    def write_ocr(pic, labels):
+        json.dump(
+            {"texts": [{"text": lbl, "x": 20, "y": 40 + i * 28, "w": 120, "h": 18} for i, lbl in enumerate(labels)]},
+            open(pic + ".ocr.json", "w"),
+        )
+
+    ref_labels = ["Pick a vibe", "Find again", "Ducking", "FX solo", "Preview", "Stutter", "Reverse Reverb", "Before the word", "After the word", "Every line"]
+    write_ocr(ref_p, ref_labels)
+    write_ocr(our_bad_p, ["CAPTURE", "LOAD WAV", "DRAG ALL FX", "Delay Throw", "THRESH", "DETECT"])
+    write_ocr(our_good_p, ["Pick a vibe", "Find again", "Ducking", "FX solo", "Preview", "Stutter", "Reverse Reverb", "Before the word", "After the word", "Delay Throw"])
+    write_ocr(idle_p, ["Waiting for audio"])
+
+    # 1. --extract writes starter ref-inventory.json with pending rows
+    inv_ext = os.path.join(rp_dir, "extracted_inv.json")
+    r_ext = subprocess.run([PY, BENCH, "ref-parity", "--ref-pictures", ref_p, "--extract", inv_ext, "--out", os.path.join(rp_dir, "ext_out")], capture_output=True, text=True)
+    assert r_ext.returncode == 0 and os.path.isfile(inv_ext), r_ext.stdout + r_ext.stderr
+    inv_d = json.load(open(inv_ext))
+    assert len(inv_d["features"]) == len(ref_labels) and all(f["status"] == "pending" for f in inv_d["features"]), inv_d
+
+    # 2. Missing post-capture features -> FAIL with REF_PARITY_LOW_COVERAGE
+    r_bad = subprocess.run([PY, BENCH, "ref-parity", "--ref-pictures", ref_p, "--our-pictures", our_bad_p, "--out", os.path.join(rp_dir, "bad_out")], capture_output=True, text=True)
+    assert r_bad.returncode == 1, r_bad.stdout
+    jb = json.load(open(os.path.join(rp_dir, "bad_out", "ref-parity.json")))
+    assert not jb["pass"] and jb["coverage"] < 0.70 and len(jb["missing_features"]) >= 8, jb
+    assert os.path.isfile(os.path.join(rp_dir, "bad_out", "ref-parity-sheet.png"))
+
+    # 3. Idle capture fails with REF_IDLE_ONLY / OUR_IDLE_ONLY
+    r_idle = subprocess.run([PY, BENCH, "ref-parity", "--ref-pictures", idle_p, "--our-pictures", our_good_p, "--out", os.path.join(rp_dir, "idle_out")], capture_output=True, text=True)
+    assert r_idle.returncode == 1
+    assert any(i["kind"] == "REF_IDLE_ONLY" for i in json.load(open(os.path.join(rp_dir, "idle_out", "ref-parity.json")))["issues"])
+
+    # 4. Lying inventory (implemented feature missing from our capture) -> FAIL
+    inv_lie = os.path.join(rp_dir, "lie_inv.json")
+    json.dump({
+        "reference_product": "Throw-On",
+        "populated_state_proof": "Captured after loading a-session-vocal.wav",
+        "features": [{"id": "FEAT-01", "label": "Find again", "status": "implemented", "our_label": "Find again", "reason": ""}],
+    }, open(inv_lie, "w"))
+    r_lie = subprocess.run([PY, BENCH, "ref-parity", "--ref-pictures", ref_p, "--our-pictures", our_bad_p, "--inventory", inv_lie, "--out", os.path.join(rp_dir, "lie_out")], capture_output=True, text=True)
+    assert r_lie.returncode == 1
+    assert any(i["kind"] == "INVENTORY_CLAIMED_BUT_MISSING" for i in json.load(open(os.path.join(rp_dir, "lie_out", "ref-parity.json")))["issues"])
+
+    # 5. Resolved inventory + matching capture (9/10 matched + 1 intentionally omitted with reason) -> PASS
+    inv_ok = os.path.join(rp_dir, "ok_inv.json")
+    feats_ok = []
+    for idx, lbl in enumerate(ref_labels, 1):
+        if lbl == "Every line":
+            feats_ok.append({"id": f"FEAT-{idx:02d}", "label": lbl, "status": "intentionally_omitted", "our_label": "", "reason": "Replaced density pills with continuous lane threshold"})
+        else:
+            feats_ok.append({"id": f"FEAT-{idx:02d}", "label": lbl, "status": "implemented", "our_label": lbl, "reason": ""})
+    json.dump({"reference_product": "Throw-On", "populated_state_proof": "Captured after loading real vocal stem", "features": feats_ok}, open(inv_ok, "w"))
+    r_ok = subprocess.run([PY, BENCH, "ref-parity", "--ref-pictures", ref_p, "--our-pictures", our_good_p, "--inventory", inv_ok, "--out", os.path.join(rp_dir, "ok_out")], capture_output=True, text=True)
+    assert r_ok.returncode == 0, r_ok.stdout
+
+    # 6. gate new --ref-pictures --ref-inventory wires ref-parity automatically
+    req_rp = os.path.join(rp_dir, "REQ_rp.json")
+    subprocess.run([PY, BENCH, "gate", "new", "--product", "TestRP", "--pictures", our_good_p, "--ref-pictures", ref_p, "--ref-inventory", inv_ok, "--out", req_rp], check=True, capture_output=True)
+    assert any(x.get("kind") == "ref-parity" for x in json.load(open(req_rp))["requirements"])
+    print("PASS: ref-parity active-state extraction, missing controls fail, lying inventory fail, idle fail, clean pass")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_doctor_builtins(td)
@@ -646,6 +720,7 @@ def main():
         test_eq_visual_button_false_positive_fix(td)
         test_ui_text_alignment(td)
         test_ui_control_readouts(td)
+        test_ref_parity(td)
     print("ALL PASS")
 
 

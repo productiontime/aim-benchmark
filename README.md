@@ -1,12 +1,12 @@
 # AIM Benchmark
 
-AIM Benchmark (`v0.12.2`) is an audio plug-in QA toolkit for developers and AI-assisted build workflows. It runs repeatable audio and interface checks and writes reports that people, build scripts, and coding agents can review. See [CHANGELOG.md](CHANGELOG.md) and [Releases](../../releases) for version history and fixes.
+AIM Benchmark (`v0.12.3`) is an audio plug-in QA toolkit for developers and AI-assisted build workflows. It runs repeatable audio and interface checks and writes reports that people, build scripts, and coding agents can review. See [CHANGELOG.md](CHANGELOG.md) and [Releases](../../releases) for version history and fixes.
 
 - **Audio baseline (`doctor`)** checks opening gain, frequency response, harmonics, noise, and DC offset.
 - **Limiter stress (`limiter-stress`)** compares distortion, intermodulation, and true-peak overshoot at stepped input levels.
 - **VST3 measurement (`run`)** hosts plug-ins offline and compares the same test signals across a candidate and reference (with deterministic `thdn_levels` and occurrence-paired comparison).
 - **Number formatting (`ui-value-formatting` + `blocks/DaneNumbers.h`)** enforces ~3 significant digits, real units (`Hz`/`kHz`, `+dB`/`-dB`, `ms`/`s`, `LUFS`, `%`, `:1`), no `-0.0`, and automatic protection for musical note-division scales (`1/64`…`1`).
-- **Interface & alignment reviews (`layout`, `ui-text`, `ui-text-alignment`, `ui-control-readouts`, `ui-section-consistency`, `eq-filter-behavior`, `ui-presets-standard`)** check layout manifests, pill/button text centering, section consistency, Low/High Cut curve behavior, and in-plug-in Preset Save dialogs.
+- **Interface & alignment reviews (`layout`, `ui-text`, `ui-text-alignment`, `ui-control-readouts`, `ref-parity`, `ui-section-consistency`, `eq-filter-behavior`, `ui-presets-standard`)** check layout manifests, pill/button text centering, section consistency, Low/High Cut curve behavior, and in-plug-in Preset Save dialogs.
 - **Reports** include structured JSON, Markdown, plots, and offline HTML where supported.
 
 ## Quick checks
@@ -18,6 +18,7 @@ Run UI, number-formatting, alignment, or source audits on a JUCE plug-in project
 .\aim-bench.cmd ui-value-formatting --source "C:\Path\To\PluginSource" --bundle "C:\Path\To\MyPlugin.vst3" --out .\reports\numbers
 .\aim-bench.cmd ui-text-alignment --source "C:\Path\To\PluginSource" --pictures ".\snaps\*.png" --out .\reports\alignment
 .\aim-bench.cmd ui-control-readouts --source "C:\Path\To\PluginSource" --pictures ".\snaps\*.png" --out .\reports\readouts
+.\aim-bench.cmd ref-parity --ref-pictures ".\ref\active.png" --our-pictures ".\snaps\active.png" --inventory ".\ref-inventory.json" --out .\reports\ref-parity
 ```
 
 You can drop [`app/blocks/DaneNumbers.h`](app/blocks/DaneNumbers.h) (`dane::TidyFloat`) straight into JUCE parameter definitions to satisfy the DAW/UI number rules without changing parameter IDs, ranges, or sound.

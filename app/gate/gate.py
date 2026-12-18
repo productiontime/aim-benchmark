@@ -70,6 +70,8 @@ Kinds:
   ui-text-alignment  (0.12.0) reject off-center or edge-colliding button/pill labels in UI screenshots (wired into ui-text too).
   ui-control-readouts  (0.12.0) require every knob, fader, and dual-thumb slider to expose a live moving numeric readout
                        (always visible or hover/drag value bubble; supports "accepted_numberless_controls").
+  ref-parity           (0.12.3) require populated/active-state reference screenshots + ref-inventory completeness vs our captures
+                       so post-capture workspaces/lanes/controls are never missed or silently stubbed out.
 A check that cannot run counts as FAIL when required (never as a pass). GATE PASS = every required check passed.
 Each run writes GATE.md + gate.json and a RECEIPT in <AIM Benchmark>/gate-receipts/<product>/<build hash>.json.
 `verify` (for install scripts): the bundle's hash has a PASS receipt, made with today's REQUIREMENTS.json (same sha256),
@@ -606,6 +608,26 @@ def k_ui_control_readouts(R, c, d):
     bad = [iss["msg"] for iss in res["issues"] if iss["severity"] == "error"]
     return res["pass"], f"{res['errors']} errors", bad[:20], [os.path.join(d, "ui-control-readouts.json"), os.path.join(d, "UI-CONTROL-READOUTS.md")]
 
+def k_ref_parity(R, c, d):
+    sys.path.insert(0, os.path.join(AIM_VER_DIR, "look"))
+    import ui_standards as US
+    src = subst(c.get("source", "{build.source}"), R, {"out": d}) or None
+    rp = c.get("ref_pictures") or R["build"].get("ref_pictures")
+    op = c.get("our_pictures") or c.get("pictures") or R["build"].get("pictures")
+    inv = c.get("inventory") or R["build"].get("ref_inventory")
+    res = US.audit_ref_parity(
+        d,
+        ref_pictures=subst(rp, R, {"out": d}) if isinstance(rp, str) else rp,
+        our_pictures=subst(op, R, {"out": d}) if isinstance(op, str) else op,
+        inventory_path=subst(inv, R, {"out": d}) if isinstance(inv, str) else inv,
+        source_dir=src,
+        accepted_omissions=c.get("accepted_omissions") or [],
+        min_coverage=float(c.get("min_coverage", 0.70)),
+    )
+    bad = [iss["msg"] for iss in res["issues"] if iss["severity"] == "error"]
+    ev = [p for p in (os.path.join(d, "ref-parity.json"), os.path.join(d, "REF-PARITY.md"), os.path.join(d, "ref-parity-sheet.png")) if os.path.isfile(p)]
+    return res["pass"], f"coverage={res['coverage']*100:.0f}%, missing={len(res['missing_features'])}, {res['errors']} errors", bad[:20], ev
+
 def k_audio_baseline(R, c, d):
     sys.path.insert(0, AIM_VER_DIR)
     import doctor as DOC
@@ -676,6 +698,7 @@ def run_gate(a):
             elif k == "ui-section-consistency": res = k_ui_section_consistency(R, c, d)
             elif k == "ui-text-alignment": res = k_ui_text_alignment(R, c, d)
             elif k == "ui-control-readouts": res = k_ui_control_readouts(R, c, d)
+            elif k == "ref-parity": res = k_ref_parity(R, c, d)
             elif k == "audio-baseline": res = k_audio_baseline(R, c, d)
             else: res = (False, f"unknown kind {k}", [], [])
         except Exception as e: res = (False, f"could not run: {e}"[:200], [], [])
@@ -718,7 +741,7 @@ def verify(a):
         for p, h in c["evidence"].items():
             if not os.path.exists(p) or sha_file(p) != h: return no(f"evidence changed or missing: {p}")
     for c in R["requirements"]:                    # cheap checks again, now
-        if c["kind"] in ("params-order", "source-text", "params-hygiene", "ui-resize", "ui-popups", "eq-filter-behavior", "ui-brand-hygiene", "ui-spectrum", "ui-waveform", "ui-presets-standard", "ui-chrome-standard", "ui-value-formatting", "ui-section-consistency", "ui-text-alignment", "ui-control-readouts"):
+        if c["kind"] in ("params-order", "source-text", "params-hygiene", "ui-resize", "ui-popups", "eq-filter-behavior", "ui-brand-hygiene", "ui-spectrum", "ui-waveform", "ui-presets-standard", "ui-chrome-standard", "ui-value-formatting", "ui-section-consistency", "ui-text-alignment", "ui-control-readouts", "ref-parity"):
             d = os.path.join(tempfile.gettempdir(), f"aim-gate-verify-{os.getpid()}", c["id"]); os.makedirs(d, exist_ok=True)
             fn = {
                 "params-order": k_params, "source-text": k_source_text, "params-hygiene": k_params_hygiene,
@@ -728,6 +751,7 @@ def verify(a):
                 "ui-presets-standard": k_ui_presets_standard, "ui-chrome-standard": k_ui_chrome_standard,
                 "ui-value-formatting": k_ui_value_formatting, "ui-section-consistency": k_ui_section_consistency,
                 "ui-text-alignment": k_ui_text_alignment, "ui-control-readouts": k_ui_control_readouts,
+                "ref-parity": k_ref_parity,
             }[c["kind"]]
             ok, summary, _, _ = fn(R, c, d)
             if not ok and c.get("required", True): return no(f"{c['id']} fails now: {summary}")
@@ -776,6 +800,20 @@ def new(a):
     if pics:
         reqs.append({"id": "ui-text", "asks": ["text clarity", "button alignment"], "what": "No mojibake, truncated labels, overlapping text, or off-center/edge-colliding pill labels in screenshots", "kind": "ui-text", "pictures": pics})
         reqs.append({"id": "ui-text-alignment", "asks": ["button text centered", "pill centering"], "what": "Pill and button labels stay centered with balanced padding and no border collisions", "kind": "ui-text-alignment", "pictures": pics})
+    ref_pics = getattr(a, "ref_pictures", None) or ""
+    ref_inv = getattr(a, "ref_inventory", None) or ""
+    if ref_pics or ref_inv:
+        reqs.append({
+            "id": "ref-parity",
+            "asks": ["reference parity", "post-capture workflow", "active state"],
+            "what": "Populated/post-capture controls match reference UI unless explicitly documented in ref-inventory.json",
+            "kind": "ref-parity",
+            "ref_pictures": ref_pics,
+            "our_pictures": pics,
+            "inventory": ref_inv,
+            "accepted_omissions": [],
+            "min_coverage": 0.70,
+        })
     reqs += [
         {"id": "source-text", "asks": ["NOT WORKING YET"], "what": "No mojibake or banned words in any text", "kind": "source-text", "banned": ["NOT WORKING YET", "coming soon"]},
         {"id": "params-hygiene", "asks": ["parameter hygiene", "number rules"], "what": "All exposed DAW parameters have unique non-generic names, live scales, and clean 3-digit + unit + +dB readouts", "kind": "params-hygiene", "check_readout": True, "accepted_hardware_dials": []},
@@ -786,6 +824,10 @@ def new(a):
     bld = {"bundles": bundles, "tools_dir": "", "source": src}
     if pics:
         bld["pictures"] = pics
+    if ref_pics:
+        bld["ref_pictures"] = ref_pics
+    if ref_inv:
+        bld["ref_inventory"] = ref_inv
     T = {"product": a.product, "version": "", "asks_file": "", "profile": prof, "build": bld, "previous": {"bundles": [], "tools_dir": ""}, "vars": {}, "requirements": reqs}
     json.dump(T, open(a.out, "w"), indent=1); print(f"starter ({prof}) written: {a.out}"); return 0
 
@@ -798,5 +840,6 @@ def main(argv):
     p = sp.add_parser("new"); p.add_argument("--product", required=True); p.add_argument("--out", required=True)
     p.add_argument("--profile", choices=["general", "compressor", "eq"], default="general")
     p.add_argument("--source"); p.add_argument("--bundle"); p.add_argument("--pictures"); p.add_argument("--layout")
+    p.add_argument("--ref-pictures"); p.add_argument("--ref-inventory")
     a = ap.parse_args(argv)
     return {"run": run_gate, "verify": verify, "asks": asks, "new": new}[a.cmd](a)

@@ -2,6 +2,14 @@
 
 All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
 
+## [v0.12.3] — 2026-12-17
+
+### Added
+- **Active-State Reference Parity Gate (`ref-parity` + `gate new --ref-pictures --ref-inventory`)**
+  - Extracts controls and labels from **populated/active-state** reference screenshots (`--extract ref-inventory.json`) so reference-based plugins are never designed from empty/idle initial screens (`REF_IDLE_ONLY` / `OUR_IDLE_ONLY`).
+  - Validates every row in `ref-inventory.json` (`implemented` verified against our populated captures/source, or `intentionally_omitted` / `intentionally_changed` with a non-empty `reason`; rejects `pending` or lying `implemented` entries).
+  - Computes visual feature coverage across populated reference vs. candidate screenshots (`ref-parity.json`, `REF-PARITY.md`, side-by-side `ref-parity-sheet.png`), failing builds below `min_coverage` (default `70%`).
+
 ## [v0.12.2] — 2026-12-17
 
 ### Added
