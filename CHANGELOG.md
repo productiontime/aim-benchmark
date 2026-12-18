@@ -2,6 +2,13 @@
 
 All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
 
+## [v0.12.6] — 2026-12-18
+
+### Added
+- **Standardized Interactive A/B Match Player (`aim-bench ab-player` & upgraded `report-html`)**
+  - Introduces a 100% offline, self-contained HTML listener (`app/ab_player.py`, zero external CDN links) across all A/B, before/after, and candidate comparisons: synchronized multi-track Web Audio playback with `12 ms` linear crossfades (`1`–`9` hotkeys), high-DPI drag-to-loop waveform canvas, quick loop presets, and live-updating 5-band Spectral + Transient-vs-Sustain (`T–S`) gap tables.
+  - Supports level-matched WAV comparison out of the box, precomputed `--metrics ab_metrics.json` passthrough, and automatic `--dir <run-dir>` embedding inside `aim-bench report-html`.
+
 ## [v0.12.5] — 2026-12-18
 
 ### Added

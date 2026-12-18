@@ -1,6 +1,6 @@
 # AIM Benchmark
 
-AIM Benchmark (`v0.12.5`) is an audio plug-in QA toolkit for developers and AI-assisted build workflows. It runs repeatable audio and interface checks and writes reports that people, build scripts, and coding agents can review. See [CHANGELOG.md](CHANGELOG.md) and [Releases](../../releases) for version history and fixes.
+AIM Benchmark (`v0.12.6`) is an audio plug-in QA toolkit for developers and AI-assisted build workflows. It runs repeatable audio and interface checks and writes reports that people, build scripts, and coding agents can review. See [CHANGELOG.md](CHANGELOG.md) and [Releases](../../releases) for version history and fixes.
 
 - **Audio baseline (`doctor`)** checks opening gain, frequency response, harmonics, noise, and DC offset.
 - **Anti-aliasing & oversampling audit (`aliasing` + `audio-aliasing` gate)** measures high-frequency folded aliasing (`5 kHz`, `10 kHz`, `19+20 kHz` CCIF), flags nonlinear DSP without oversampling + `ALIAS SHIFT`, requires oversampling to default `OFF` (zero added delay), and verifies latency parity.
@@ -8,7 +8,7 @@ AIM Benchmark (`v0.12.5`) is an audio plug-in QA toolkit for developers and AI-a
 - **VST3 measurement (`run`)** hosts plug-ins offline and compares the same test signals across a candidate and reference (with deterministic `thdn_levels` and occurrence-paired comparison).
 - **Number formatting (`ui-value-formatting` + `blocks/DaneNumbers.h`)** enforces ~3 significant digits, real units (`Hz`/`kHz`, `+dB`/`-dB`, `ms`/`s`, `LUFS`, `%`, `:1`), no `-0.0`, and automatic protection for musical note-division scales (`1/64`…`1`).
 - **Interface & alignment reviews (`layout`, `ui-text`, `ui-text-alignment`, `ui-control-readouts`, `ref-parity`, `ui-spectrum`, `ui-section-consistency`, `eq-filter-behavior`, `ui-presets-standard`)** check layout manifests, pill/button text centering, smooth Option A Gaussian (`sigma = 0.085` oct) FFT analyzers without boxcar cliffs, section consistency, Low/High Cut curve behavior, and in-plug-in Preset Save dialogs.
-- **Reports** include structured JSON, Markdown, plots, and offline HTML where supported.
+- **Reports & Standardized A/B Match Listener (`ab-player`, `report-html`)** generate structured JSON, Markdown, plots, and 100% offline Web Audio comparison players (`1`–`9` 12 ms crossfade keys, drag-to-loop waveform canvas, quick loop presets, and live 5-band Spectral + Transient-vs-Sustain `T–S` tables).
 
 ## Quick checks
 
@@ -20,6 +20,7 @@ Run UI, number-formatting, alignment, or source audits on a JUCE plug-in project
 .\aim-bench.cmd ui-text-alignment --source "C:\Path\To\PluginSource" --pictures ".\snaps\*.png" --out .\reports\alignment
 .\aim-bench.cmd ui-control-readouts --source "C:\Path\To\PluginSource" --pictures ".\snaps\*.png" --out .\reports\readouts
 .\aim-bench.cmd ref-parity --ref-pictures ".\ref\active.png" --our-pictures ".\snaps\active.png" --inventory ".\ref-inventory.json" --out .\reports\ref-parity
+.\aim-bench.cmd ab-player --title "Match Listener" --badge "PROD" --track "Ref=.\ref.wav" --track "Before=.\before.wav" --track "After V1=.\v1.wav" --out .\reports\ab_player.html --write-metrics
 ```
 
 You can drop [`app/blocks/DaneNumbers.h`](app/blocks/DaneNumbers.h) (`dane::TidyFloat`) straight into JUCE parameter definitions to satisfy the DAW/UI number rules without changing parameter IDs, ranges, or sound.

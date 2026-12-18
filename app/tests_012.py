@@ -859,6 +859,81 @@ def test_aliasing_check_and_gate(td):
     print("PASS: aim-bench aliasing (identity, tanh fail, OS-without-AliasShift fail, OS+AliasShift pass, gate new)")
 
 
+def test_ab_player_standard(td):
+    """aim-bench ab-player & upgraded report-html: offline self-contained Web Audio A/B listener + 5-band T-S table."""
+    import math
+    import numpy as np
+    sys.path.insert(0, HERE)
+    import bench as B
+
+    ab_dir = os.path.join(td, "ab_std")
+    os.makedirs(ab_dir, exist_ok=True)
+    sr = 48000
+    t = np.arange(int(2.0 * sr), dtype=np.float64) / float(sr)
+    env = np.where((t % 0.5) < 0.04, 1.0, 0.25)
+    sig_ref = env * (0.3 * np.sin(2.0 * math.pi * 220.0 * t) + 0.15 * np.sin(2.0 * math.pi * 3200.0 * t))
+    sig_bef = env * (0.2 * np.sin(2.0 * math.pi * 220.0 * t) + 0.35 * np.sin(2.0 * math.pi * 4200.0 * t))
+    sig_v1 = env * (0.28 * np.sin(2.0 * math.pi * 220.0 * t) + 0.17 * np.sin(2.0 * math.pi * 3200.0 * t))
+
+    p_ref = os.path.join(ab_dir, "ref.wav")
+    p_bef = os.path.join(ab_dir, "bef.wav")
+    p_v1 = os.path.join(ab_dir, "v1.wav")
+    B.write_wav(p_ref, np.stack([sig_ref, sig_ref], axis=1), sr)
+    B.write_wav(p_bef, np.stack([sig_bef, sig_bef], axis=1), sr)
+    B.write_wav(p_v1, np.stack([sig_v1, sig_v1], axis=1), sr)
+
+    out_html = os.path.join(ab_dir, "ab_player.html")
+    r = subprocess.run(
+        [
+            PY, BENCH, "ab-player",
+            "--title", "Test Match Listener",
+            "--badge", "TEST AB",
+            "--track", f"Ref={p_ref}",
+            "--track", f"Before={p_bef}",
+            "--track", f"After V1={p_v1}",
+            "--out", out_html,
+            "--write-metrics",
+        ],
+        capture_output=True, text=True,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    html_txt = open(out_html).read()
+    assert os.path.isfile(os.path.join(ab_dir, "ab_metrics.json"))
+    assert "https://" not in html_txt and "http://" not in html_txt, "Must be 100% offline with zero external CDN URLs"
+    for needle in ("audio_b64", "createBufferSource", "linearRampToValueAtTime", "wf-canvas", "band-tbody", "Test Match Listener"):
+        assert needle in html_txt, f"Missing {needle} in ab_player.html"
+    m = json.load(open(os.path.join(ab_dir, "ab_metrics.json")))
+    assert len(m["tracks"]) == 3 and len(m["tracks"][2]["bands"]) == 5
+
+    # Precomputed --metrics passthrough keeps custom metrics intact
+    pre_p = os.path.join(ab_dir, "pre.json")
+    json.dump({
+        "xovers_hz": [170, 381, 1920, 8620],
+        "band_labels": ["B1", "B2", "B3", "B4", "B5"],
+        "tracks": [
+            {"bands": [{"full_db": -30.0, "ts_db": -1.23}] * 5},
+            {"bands": [{"full_db": -28.0, "ts_db": -3.45}] * 5},
+            {"bands": [{"full_db": -30.1, "ts_db": -1.11}] * 5, "ts_rmse_vs_ref_db": 0.42, "spec_rmse_vs_ref_db": 0.15},
+        ],
+    }, open(pre_p, "w"))
+    out_pre = os.path.join(ab_dir, "ab_pre.html")
+    r_pre = subprocess.run([PY, BENCH, "ab-player", "--track", f"R={p_ref}", "--track", f"B={p_bef}", "--track", f"V={p_v1}", "--metrics", pre_p, "--out", out_pre], capture_output=True, text=True)
+    assert r_pre.returncode == 0 and "-1.23" in open(out_pre).read()
+
+    # Upgraded report-html embeds standardized Web Audio drag-to-loop listener
+    run_dir = os.path.join(ab_dir, "run_dir")
+    os.makedirs(os.path.join(run_dir, "ref"), exist_ok=True)
+    os.makedirs(os.path.join(run_dir, "cand"), exist_ok=True)
+    B.write_wav(os.path.join(run_dir, "ref", "music_t1.wav"), np.stack([sig_ref, sig_ref], axis=1), sr)
+    B.write_wav(os.path.join(run_dir, "cand", "music_t1.wav"), np.stack([sig_v1, sig_v1], axis=1), sr)
+    json.dump({"bench": "0.12.6", "names": {"ref": "RefUnit", "cand": "CandUnit"}, "summary": {"differences_over_threshold": 0, "ref_latency_samples": 0, "cand_latency_samples": 7}, "differences": []}, open(os.path.join(run_dir, "bench.json"), "w"))
+    r_rh = subprocess.run([PY, BENCH, "report-html", "--dir", run_dir], capture_output=True, text=True)
+    assert r_rh.returncode == 0, r_rh.stdout + r_rh.stderr
+    rh_txt = open(os.path.join(run_dir, "report.html")).read()
+    assert "wf-canvas" in rh_txt and "audio_b64" in rh_txt and "band-tbody" in rh_txt and "https://" not in rh_txt
+    print("PASS: aim-bench ab-player & upgraded report-html standard (offline Web Audio + drag-to-loop + 5-band table)")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_doctor_builtins(td)
@@ -873,6 +948,7 @@ def main():
         test_ref_parity(td)
         test_ui_spectrum_boxcar_and_option_a(td)
         test_aliasing_check_and_gate(td)
+        test_ab_player_standard(td)
     print("ALL PASS")
 
 
