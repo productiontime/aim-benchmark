@@ -1,8 +1,9 @@
 # AIM Benchmark
 
-AIM Benchmark (`v0.12.4`) is an audio plug-in QA toolkit for developers and AI-assisted build workflows. It runs repeatable audio and interface checks and writes reports that people, build scripts, and coding agents can review. See [CHANGELOG.md](CHANGELOG.md) and [Releases](../../releases) for version history and fixes.
+AIM Benchmark (`v0.12.5`) is an audio plug-in QA toolkit for developers and AI-assisted build workflows. It runs repeatable audio and interface checks and writes reports that people, build scripts, and coding agents can review. See [CHANGELOG.md](CHANGELOG.md) and [Releases](../../releases) for version history and fixes.
 
 - **Audio baseline (`doctor`)** checks opening gain, frequency response, harmonics, noise, and DC offset.
+- **Anti-aliasing & oversampling audit (`aliasing` + `audio-aliasing` gate)** measures high-frequency folded aliasing (`5 kHz`, `10 kHz`, `19+20 kHz` CCIF), flags nonlinear DSP without oversampling + `ALIAS SHIFT`, requires oversampling to default `OFF` (zero added delay), and verifies latency parity.
 - **Limiter stress (`limiter-stress`)** compares distortion, intermodulation, and true-peak overshoot at stepped input levels.
 - **VST3 measurement (`run`)** hosts plug-ins offline and compares the same test signals across a candidate and reference (with deterministic `thdn_levels` and occurrence-paired comparison).
 - **Number formatting (`ui-value-formatting` + `blocks/DaneNumbers.h`)** enforces ~3 significant digits, real units (`Hz`/`kHz`, `+dB`/`-dB`, `ms`/`s`, `LUFS`, `%`, `:1`), no `-0.0`, and automatic protection for musical note-division scales (`1/64`…`1`).

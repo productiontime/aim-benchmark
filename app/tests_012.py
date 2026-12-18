@@ -796,6 +796,69 @@ def test_ui_spectrum_boxcar_and_option_a(td):
     print("PASS: ui-spectrum boxcar source + skyscraper image + Option A Gaussian + general profile")
 
 
+def test_aliasing_check_and_gate(td):
+    """aim-bench aliasing & audio-aliasing gate: identity passes, tanh fails, OS-without-AliasShift fails, OS+AliasShift passes."""
+    al_dir = os.path.join(td, "aliasing_chk")
+    os.makedirs(al_dir, exist_ok=True)
+
+    # 1. builtin:identity -> PASS
+    o_id = os.path.join(al_dir, "id_out")
+    r_id = subprocess.run([PY, BENCH, "aliasing", "builtin:identity", "--out", o_id], capture_output=True, text=True)
+    assert r_id.returncode == 0, r_id.stdout + r_id.stderr
+    j_id = json.load(open(os.path.join(o_id, "aliasing.json")))
+    assert j_id["passed"] and j_id["baseline"]["worst_alias_dbc"] < -90.0, j_id
+    assert os.path.isfile(os.path.join(o_id, "ALIASING.md")) and os.path.isfile(os.path.join(o_id, "aliasing-sheet.png"))
+
+    # 2. builtin:tanh:4.0 -> FAIL HIGH_ALIASING
+    o_th = os.path.join(al_dir, "tanh_out")
+    r_th = subprocess.run([PY, BENCH, "aliasing", "builtin:tanh:4.0", "--out", o_th], capture_output=True, text=True)
+    assert r_th.returncode == 1, r_th.stdout
+    j_th = json.load(open(os.path.join(o_th, "aliasing.json")))
+    assert not j_th["passed"] and j_th["baseline"]["worst_alias_dbc"] > -40.0, j_th
+
+    # 3. Source with Oversampler but NO AliasShift -> FAIL MISSING_ALIAS_SHIFT
+    bad_src = os.path.join(al_dir, "bad_os_src")
+    _write_file(
+        os.path.join(bad_src, "SatEngine.h"),
+        """
+        #include "Oversampler.h"
+        struct Sat {
+            DaneAudio::Oversample::Oversampler os;
+            float shape(float x) { return std::tanh(x * 3.0f); }
+        };
+        """,
+    )
+    o_bs = os.path.join(al_dir, "bad_src_out")
+    r_bs = subprocess.run([PY, BENCH, "aliasing", "builtin:identity", "--source", bad_src, "--out", o_bs], capture_output=True, text=True)
+    assert r_bs.returncode == 1, r_bs.stdout
+    assert any("MISSING_ALIAS_SHIFT" in e for e in json.load(open(os.path.join(o_bs, "aliasing.json")))["errors"])
+
+    # 4. Source with Oversampler + AliasShift -> PASS
+    good_src = os.path.join(al_dir, "good_os_src")
+    _write_file(
+        os.path.join(good_src, "SatEngine.h"),
+        """
+        #include "Oversampler.h"
+        #include "AliasShift.h"
+        struct Sat {
+            DaneAudio::Oversample::Oversampler os;
+            DaneAudio::Oversample::AliasShift alias;
+            float shape(float x) { return std::tanh(x * 3.0f); }
+        };
+        """,
+    )
+    o_gs = os.path.join(al_dir, "good_src_out")
+    r_gs = subprocess.run([PY, BENCH, "aliasing", "builtin:identity", "--source", good_src, "--out", o_gs], capture_output=True, text=True)
+    assert r_gs.returncode == 0, r_gs.stdout + r_gs.stderr
+
+    # 5. gate new wires audio-aliasing automatically across general & compressor profiles
+    for prof in ("general", "compressor"):
+        rp = os.path.join(al_dir, f"REQ_{prof}.json")
+        subprocess.run([PY, BENCH, "gate", "new", "--product", "TestAlias", "--profile", prof, "--out", rp], check=True, capture_output=True)
+        assert any(x.get("kind") == "audio-aliasing" for x in json.load(open(rp))["requirements"]), prof
+    print("PASS: aim-bench aliasing (identity, tanh fail, OS-without-AliasShift fail, OS+AliasShift pass, gate new)")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_doctor_builtins(td)
@@ -809,6 +872,7 @@ def main():
         test_ui_control_readouts(td)
         test_ref_parity(td)
         test_ui_spectrum_boxcar_and_option_a(td)
+        test_aliasing_check_and_gate(td)
     print("ALL PASS")
 
 

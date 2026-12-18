@@ -8,6 +8,7 @@ Nothing is hidden behind one music null: every number is compared and every gap 
   bench.py run  --ref <device> [--cand <device>] --out <folder> [options]
   bench.py selftest --out <folder>
   bench.py doctor <device> --out <folder> [options]                             (0.12.0: standalone Plugin Doctor open-state, module-toggle & input-trim audit)
+  bench.py aliasing <device> --out <folder> [options]                           (0.12.5: anti-aliasing, Oversampling + ALIAS SHIFT & latency parity audit)
   bench.py limiter-stress --cand <label|device|...> --out <folder> [options]    (0.12.0: multi-candidate limiter saturation / IMD / true-peak stress bench)
   bench.py ui-resize [--source <src>] [--pictures <glob>] --out <dir>            (0.11.0: vector/aspect resize check)
   bench.py ui-popups [--source <src>] [--pictures <glob>] --out <dir>            (0.11.0: popup anchoring & LookAndFeel check)
@@ -59,7 +60,7 @@ sys.path.insert(0, HERE)
 import plots as P
 import blocks as K
 
-VERSION = "0.12.4"
+VERSION = "0.12.5"
 BENCHHOST = os.path.join(HERE, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
 BUSCAPTURE = os.path.join(HERE, "bin", "BusCapture")
 HW_DEVICE = "Universal Audio Thunderbolt"
@@ -1081,6 +1082,8 @@ def main():
         sys.exit(fn(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "doctor":     # Opening-state baseline and per-module audit
         import doctor as DOC; sys.exit(DOC.main_doctor(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "aliasing":   # 0.12.5: anti-aliasing + Oversampling / ALIAS SHIFT audit
+        import doctor as DOC; sys.exit(DOC.main_aliasing(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "limiter-stress":  # 0.12.0: Limiter saturation / IMD / true-peak stress bench
         import doctor as DOC; sys.exit(DOC.main_limiter_stress(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "sweep":      # 0.10.0: multi-point parameter sweep

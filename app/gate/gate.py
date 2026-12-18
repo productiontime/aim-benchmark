@@ -657,6 +657,31 @@ def k_audio_baseline(R, c, d):
         os.path.join(d, "doctor-sheet.png"),
     ]
 
+def k_audio_aliasing(R, c, d):
+    sys.path.insert(0, AIM_VER_DIR)
+    import doctor as DOC
+    bundle = subst(c.get("bundle", "{build.bundle}"), R, {"out": d})
+    src = subst(c.get("source", "{build.source}"), R, {"out": d}) or None
+    res = DOC.audit_aliasing(
+        bundle,
+        d,
+        rate=int(c.get("rate", 48000)),
+        sets=list(c.get("set") or []),
+        texts=list(c.get("text") or []),
+        source_dir=src,
+        max_alias_dbc=float(c.get("max_alias_dbc", -70.0)),
+        require_oversampling=bool(c.get("require_oversampling", False)),
+        allow_default_on=bool(c.get("allow_default_on", False)),
+        accepted_no_oversample=bool(c.get("accepted_no_oversample", False)),
+        os_test_text=str(c.get("os_test_text", "4x")),
+    )
+    findings = list(res["errors"]) + [f"WARN: {w}" for w in res["warnings"][:10]]
+    return res["passed"], res["summary"], findings[:25], [
+        os.path.join(d, "aliasing.json"),
+        os.path.join(d, "ALIASING.md"),
+        os.path.join(d, "aliasing-sheet.png"),
+    ]
+
 # ------------------------------------------------------------------ run / verify / asks
 def load(path): R = json.load(open(path)); R["_path"] = os.path.abspath(path); R["_sha"] = sha_file(path); return R
 
@@ -700,6 +725,7 @@ def run_gate(a):
             elif k == "ui-control-readouts": res = k_ui_control_readouts(R, c, d)
             elif k == "ref-parity": res = k_ref_parity(R, c, d)
             elif k == "audio-baseline": res = k_audio_baseline(R, c, d)
+            elif k == "audio-aliasing": res = k_audio_aliasing(R, c, d)
             else: res = (False, f"unknown kind {k}", [], [])
         except Exception as e: res = (False, f"could not run: {e}"[:200], [], [])
         ok, summary, findings, ev = res; req = c.get("required", True)
@@ -818,6 +844,7 @@ def new(a):
         {"id": "source-text", "asks": ["NOT WORKING YET"], "what": "No mojibake or banned words in any text", "kind": "source-text", "banned": ["NOT WORKING YET", "coming soon"]},
         {"id": "params-hygiene", "asks": ["parameter hygiene", "number rules"], "what": "All exposed DAW parameters have unique non-generic names, live scales, and clean 3-digit + unit + +dB readouts", "kind": "params-hygiene", "check_readout": True, "accepted_hardware_dials": []},
         {"id": "audio-baseline", "asks": ["plugin doctor baseline", "unity gain", "no hidden boost or harmonics"], "what": "Fresh plugin opens at 0 dB unity, flat response, zero unintended harmonics/noise (Plugin Doctor baseline)", "kind": "audio-baseline", "mode": "clean-init"},
+        {"id": "audio-aliasing", "asks": ["anti-aliasing", "oversampling", "alias shift"], "what": "Nonlinear/aliasing plugins expose Oversampling + ALIAS SHIFT (OFF by default = 0 added delay, identical latency with ALIAS SHIFT on/off, measurable aliasing drop)", "kind": "audio-aliasing"},
         {"id": "state-roundtrip", "asks": ["state recall"], "what": "Binary preset/session state recalls cleanly across fresh instances", "kind": "state-roundtrip"},
         {"id": "validate-5", "asks": [], "what": "Loads, plays, unloads in a host", "kind": "validate", "strictness": 5},
     ]

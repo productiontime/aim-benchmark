@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""AIM Benchmark 0.12.0 - Opening-state Audio Auditor & Limiter Stress Bench.
+"""AIM Benchmark 0.12.0 - Standalone Plugin Doctor Auditor & Limiter Stress Bench.
 
-Measures a single plugin (or builtin/chain device) with standard audio measurement signals:
+Measures a single plugin (or builtin/chain device) with Plugin Doctor-equivalent stimuli:
   - Open-state unity gain across -60..-1 dBFS sines, white noise, and -60 dBFS impulse trains
   - Linear magnitude flatness (30 Hz..18 kHz) from -20 dBFS impulse
   - Harmonic spectrum (H2..H7, THD%) and self-noise / DC offset
@@ -513,7 +513,7 @@ def _draw_doctor_sheet(res, png_path):
     v_col = (72, 205, 130) if res["passed"] else (238, 86, 86)
     dr.rectangle([0, 0, W, 52], fill=(26, 28, 34))
     dr.line([0, 52, W, 52], fill=(48, 52, 62), width=1)
-    dr.text((20, 12), f"AIM Benchmark 0.12.0 -- Audio Baseline Audit   |   {res['device']}   |   mode={res['mode']}", fill=(236, 238, 242), font=f_title)
+    dr.text((20, 12), f"AIM Benchmark 0.12.0 -- Plugin Doctor Baseline Audit   |   {res['device']}   |   mode={res['mode']}", fill=(236, 238, 242), font=f_title)
     dr.rectangle([W - 140, 10, W - 20, 42], fill=v_col)
     dr.text((W - 102, 20), verdict, fill=(14, 16, 18), font=f_title)
 
@@ -779,7 +779,7 @@ def audit_doctor(
     _draw_doctor_sheet(res, png_p)
 
     L = [
-        f"# AIM Benchmark 0.12.0 — Audio Baseline Audit ({'PASS' if passed else 'FAIL'})",
+        f"# AIM Benchmark 0.12.0 — Plugin Doctor Baseline Audit ({'PASS' if passed else 'FAIL'})",
         "",
         f"- **Device**: `{dev.spec}`",
         f"- **Mode**: `{mode}` | **Sample Rate**: `{rate} Hz` | **Latency**: `{lat_smp} smp` (`{res['latency_ms']:.2f} ms`)",
@@ -1068,7 +1068,7 @@ def run_limiter_stress(cand_specs, out_dir, rate=48000, pushes=(0, 3, 6, 9, 12, 
 
 
 def main_doctor(argv):
-    ap = argparse.ArgumentParser(prog="aim-bench doctor", description="Standalone audio open-state, module-toggle & input-trim baseline auditor")
+    ap = argparse.ArgumentParser(prog="aim-bench doctor", description="Standalone Plugin Doctor open-state, module-toggle & input-trim baseline auditor")
     ap.add_argument("device", help="plugin:/path.vst3, path.vst3/.component, or builtin:identity")
     ap.add_argument("--out", required=True)
     ap.add_argument("--mode", choices=["clean-init", "character-allowed"], default="clean-init")
@@ -1117,3 +1117,437 @@ def main_limiter_stress(argv):
         print(f"{r['label']:32s} lat={r['latency_samples']:4d} | @+0dB THD={s0['sine_thd_pct']:.2f}% IMD={s0['smpte_imd_pct']:.2f}% | @+{s12['push_db']:g}dB THD={s12['sine_thd_pct']:.2f}% IMD={s12['smpte_imd_pct']:.2f}% MusRMS={s12['music_rms_dbfs']:+.1f}dB TP={s12['music_true_pk_dbfs']:+.2f}dB")
     print(f"Report: {os.path.join(a.out, 'LIMITER-STRESS.md')}")
     return 0
+
+
+# ------------------------------------------------------------------ Anti-Aliasing & Oversampling + ALIAS SHIFT Audit
+
+_ALIAS_NONLINEAR_RX = re.compile(
+    r"\b(?:std::)?tanh[fl]?\b|softClip|hardClip|saturat|distort|waveshap|wavefold|clipper|diode|triode|bitcrush|"
+    r"Tape(?:Sat|Drive)|Tube(?:Sat|Drive)|juce::dsp::WaveShaper",
+    re.I,
+)
+_ALIAS_OS_SRC_RX = re.compile(r"\bOversampler\b|DaneAudio::Oversample|juce::dsp::Oversampling|\bosLive\b|\boversampl", re.I)
+_ALIAS_SHIFT_SRC_RX = re.compile(r"\bAliasShift\b|\baliasShift\b|ALIAS SHIFT")
+_ALIAS_OS_PARAM_RX = re.compile(r"\b(?:oversampl\w*|os\s*live)\b", re.I)
+_ALIAS_OS_IGNORE_RX = re.compile(r"render|filter|classic|mode|phase", re.I)
+_ALIAS_SHIFT_PARAM_RX = re.compile(r"\balias\s*shift\b", re.I)
+
+
+def _measure_tone_aliasing(x, hz, sr):
+    """Measure non-harmonic aliased energy (< 20 kHz) and THD in dBc using a 4-term Blackman-Harris FFT."""
+    N = 1 << 15
+    if len(x) < N:
+        pad = np.zeros(N, dtype=np.float64)
+        pad[:len(x)] = np.asarray(x, dtype=np.float64)
+        seg = pad
+    else:
+        seg = np.asarray(x[-N:], dtype=np.float64)
+    p = 2.0 * math.pi * np.arange(N, dtype=np.float64) / float(N)
+    w = 0.35875 - 0.48829 * np.cos(p) + 0.14128 * np.cos(2.0 * p) - 0.01168 * np.cos(3.0 * p)
+    spec = np.fft.rfft(seg * w)
+    mag2 = np.abs(spec) ** 2
+    df = float(sr) / float(N)
+    win_hz = 8.0 * df
+
+    freqs = np.arange(len(mag2), dtype=np.float64) * df
+    mask_valid = np.arange(len(mag2)) >= 4
+    fund_mask = mask_valid & (np.abs(freqs - hz) <= win_hz)
+    fund_e = float(np.sum(mag2[fund_mask]))
+    if fund_e <= 1e-30:
+        return -200.0, -200.0, -200.0
+
+    # Harmonics in baseband (k >= 2, fk < 20 kHz) vs non-harmonic aliased bins (< 20 kHz)
+    harm_mask = np.zeros_like(mask_valid)
+    k = 2
+    while k * hz < min(20000.0, 0.49 * sr):
+        harm_mask |= (np.abs(freqs - k * hz) <= win_hz)
+        k += 1
+    alias_mask = mask_valid & (~fund_mask) & (~harm_mask) & (freqs < min(20000.0, 0.48 * sr))
+    alias_e = float(np.sum(mag2[alias_mask]))
+    harm_e = float(np.sum(mag2[harm_mask]))
+
+    w_sum = float(np.sum(w))
+    fund_dbfs = _db(2.0 * math.sqrt(fund_e) / max(w_sum, 1e-12))
+    alias_dbc = 10.0 * math.log10(alias_e / fund_e + 1e-30)
+    thd_dbc = 10.0 * math.log10(harm_e / fund_e + 1e-30)
+    return round(alias_dbc, 2), round(thd_dbc, 2), round(fund_dbfs, 2)
+
+
+def _measure_ccif_imd(x, f1, f2, sr):
+    """Measure CCIF 19+20 kHz difference (1 kHz) and third-order (18 kHz) IMD products in dBc."""
+    N = 1 << 15
+    seg = np.asarray(x[-N:] if len(x) >= N else np.pad(x, (0, N - len(x))), dtype=np.float64)
+    p = 2.0 * math.pi * np.arange(N, dtype=np.float64) / float(N)
+    w = 0.35875 - 0.48829 * np.cos(p) + 0.14128 * np.cos(2.0 * p) - 0.01168 * np.cos(3.0 * p)
+    mag2 = np.abs(np.fft.rfft(seg * w)) ** 2
+    df = float(sr) / float(N)
+    freqs = np.arange(len(mag2), dtype=np.float64) * df
+    win_hz = 8.0 * df
+
+    def band(fc):
+        return float(np.sum(mag2[np.abs(freqs - fc) <= win_hz]))
+
+    ref_e = max(band(f1) + band(f2), 1e-30)
+    d2_dbc = 10.0 * math.log10(band(abs(f2 - f1)) / ref_e + 1e-30)
+    d3_dbc = 10.0 * math.log10(band(abs(2.0 * f1 - f2)) / ref_e + 1e-30)
+    return {"d2_1k_dbc": round(d2_dbc, 2), "d3_18k_dbc": round(d3_dbc, 2)}
+
+
+def _scan_source_oversampling(source_dir):
+    info = {
+        "scanned": False,
+        "files_checked": 0,
+        "has_nonlinear_dsp": False,
+        "has_oversampler": False,
+        "has_alias_shift": False,
+        "nonlinear_hits": [],
+        "oversample_hits": [],
+        "alias_shift_hits": [],
+    }
+    if not source_dir or not os.path.isdir(source_dir):
+        return info
+    info["scanned"] = True
+    exts = (".h", ".hpp", ".c", ".cpp", ".cc", ".mm", ".inc")
+    for root, dirs, files in os.walk(source_dir):
+        dirs[:] = [d for d in dirs if d not in (".git", "build", "Builds", "CMakeFiles", "ThirdParty", "_deps")]
+        for fn in sorted(files):
+            if not fn.endswith(exts):
+                continue
+            fp = os.path.join(root, fn)
+            try:
+                txt = open(fp, "r", errors="replace").read()
+            except OSError:
+                continue
+            info["files_checked"] += 1
+            rel = os.path.relpath(fp, source_dir)
+            if _ALIAS_NONLINEAR_RX.search(txt):
+                info["has_nonlinear_dsp"] = True
+                if len(info["nonlinear_hits"]) < 8:
+                    info["nonlinear_hits"].append(rel)
+            if _ALIAS_OS_SRC_RX.search(txt):
+                info["has_oversampler"] = True
+                if len(info["oversample_hits"]) < 8:
+                    info["oversample_hits"].append(rel)
+            if _ALIAS_SHIFT_SRC_RX.search(txt):
+                info["has_alias_shift"] = True
+                if len(info["alias_shift_hits"]) < 8:
+                    info["alias_shift_hits"].append(rel)
+    return info
+
+
+def _draw_aliasing_sheet(res, png_path):
+    img = Image.new("RGB", (1280, 520), (18, 19, 23))
+    dr = ImageDraw.Draw(img)
+    ft = ImageFont.load_default()
+    dr.rectangle([0, 0, 1280, 44], fill=(26, 28, 34))
+    badge_col = (72, 198, 122) if res["passed"] else (236, 86, 86)
+    dr.text((18, 14), f"AIM Benchmark 0.12.0 -- Anti-Aliasing & Oversampling Audit | {res['device']}", fill=(235, 238, 244), font=ft)
+    dr.rectangle([1145, 9, 1262, 35], fill=badge_col)
+    dr.text((1178, 16), "PASS" if res["passed"] else "FAIL", fill=(16, 18, 22), font=ft)
+
+    # Panel 1: Aliasing bar chart across Baseline / OS Only / OS + ALIAS SHIFT
+    dr.rectangle([20, 62, 650, 496], fill=(24, 26, 32), outline=(48, 52, 62))
+    dr.text((34, 72), "Worst Folded Aliasing (5 kHz & 10 kHz @ -1 dBFS, lower = cleaner)", fill=(216, 220, 228), font=ft)
+    px0, py0, px1, py1 = 80, 108, 624, 444
+    dr.rectangle([px0, py0, px1, py1], fill=(16, 18, 22), outline=(42, 45, 54))
+
+    def map_y(dbc):
+        c = max(-120.0, min(0.0, dbc))
+        return py0 + (0.0 - c) / 120.0 * (py1 - py0)
+
+    for dbc in (-20, -40, -60, -70, -90, -110):
+        ty = map_y(dbc)
+        col = (210, 95, 78) if dbc == int(round(res["max_alias_dbc"])) else (34, 37, 44)
+        dr.line([px0, ty, px1, ty], fill=col, width=1)
+        dr.text((28, ty - 6), f"{dbc}dB", fill=(150, 156, 168), font=ft)
+
+    cols = [(res["baseline"], "Baseline", (242, 165, 68))]
+    if res.get("os_only"):
+        cols.append((res["os_only"], f"OS {res.get('os_test_choice', 'ON')}", (86, 188, 248)))
+    if res.get("os_plus_as"):
+        cols.append((res["os_plus_as"], "OS + ALIAS SHIFT", (102, 222, 146)))
+
+    bw = (px1 - px0) / max(1, len(cols))
+    for i, (row, lbl, fill) in enumerate(cols):
+        val = row["worst_alias_dbc"]
+        bx0 = px0 + i * bw + bw * 0.24
+        bx1 = bx0 + bw * 0.52
+        ty = map_y(val)
+        dr.rectangle([bx0, ty, bx1, py1], fill=fill)
+        dr.text((bx0 + 2, max(py0 + 4, ty - 14)), f"{val:.1f} dBc", fill=(235, 238, 244), font=ft)
+        dr.text((bx0 + 2, py1 + 10), f"{lbl} ({row['latency_samples']} smp)", fill=(200, 206, 218), font=ft)
+
+    # Panel 2: Summary & findings
+    dr.rectangle([668, 62, 1260, 496], fill=(24, 26, 32), outline=(48, 52, 62))
+    dr.text((682, 72), "Audit Findings & Oversampling / ALIAS SHIFT Status", fill=(216, 220, 228), font=ft)
+    cy = 104
+    summary_lines = [
+        (f"Sample Rate: {res['rate']} Hz  |  Threshold: <= {res['max_alias_dbc']:.1f} dBc", (220, 225, 232)),
+        (f"Baseline: 5k={res['baseline']['alias_5k_dbc']:+.1f} dBc, 10k={res['baseline']['alias_10k_dbc']:+.1f} dBc, CCIF d2={res['baseline']['ccif']['d2_1k_dbc']:+.1f} dBc, lat={res['baseline']['latency_samples']} smp", (220, 225, 232)),
+        (f"Detected Oversample Param: {res.get('os_param_name') or 'NONE'} (default={res.get('os_default_text') or '-'})", (175, 205, 240)),
+        (f"Detected Alias Shift Param: {res.get('as_param_name') or 'NONE'}", (175, 205, 240)),
+    ]
+    if res.get("os_only"):
+        summary_lines.append((f"OS Only ({res.get('os_test_choice')}): worst={res['os_only']['worst_alias_dbc']:+.1f} dBc, lat={res['os_only']['latency_samples']} smp", (120, 205, 250)))
+    if res.get("os_plus_as"):
+        delta = res["os_plus_as"]["worst_alias_dbc"] - res["os_only"]["worst_alias_dbc"]
+        summary_lines.append((f"OS + ALIAS SHIFT: worst={res['os_plus_as']['worst_alias_dbc']:+.1f} dBc ({delta:+.1f} dB extra), lat={res['os_plus_as']['latency_samples']} smp", (120, 225, 155)))
+    for e in res["errors"][:8]:
+        summary_lines.append(("FAIL: " + e[:72], (242, 95, 95)))
+    for w in res["warnings"][:6]:
+        summary_lines.append(("WARN: " + w[:72], (246, 188, 76)))
+    for txt, col in summary_lines:
+        if cy > 476:
+            break
+        dr.text((682, cy), txt, fill=col, font=ft)
+        cy += 22
+    img.save(png_path)
+
+
+def audit_aliasing(
+    device,
+    out_dir,
+    rate=48000,
+    sets=None,
+    texts=None,
+    source_dir=None,
+    max_alias_dbc=-70.0,
+    require_oversampling=False,
+    allow_default_on=False,
+    accepted_no_oversample=False,
+    os_test_text="4x",
+):
+    """Audit high-frequency aliasing, Oversampling + ALIAS SHIFT presence, zero-cost OFF state, and latency parity."""
+    B = _bench()
+    os.makedirs(out_dir, exist_ok=True)
+    spec = _normalize_device_spec(device)
+    base_sets = list(sets or [])
+    base_texts = list(texts or [])
+
+    with tempfile.TemporaryDirectory() as td:
+        dur = 1.2
+        t = np.arange(int(round(dur * rate)), dtype=np.float64) / float(rate)
+        amp1 = 10.0 ** (-1.0 / 20.0)
+        amp_ccif = 10.0 ** (-6.0 / 20.0)
+        s5k = np.stack([amp1 * np.sin(2.0 * math.pi * 5003.0 * t)] * 2, axis=1)
+        s10k = np.stack([amp1 * np.sin(2.0 * math.pi * 10007.0 * t)] * 2, axis=1)
+        ccif_sig = amp_ccif * (np.sin(2.0 * math.pi * 19000.0 * t) + np.sin(2.0 * math.pi * 20000.0 * t))
+        s_ccif = np.stack([ccif_sig, ccif_sig], axis=1)
+
+        in_5k = os.path.join(td, "in_5k.wav")
+        in_10k = os.path.join(td, "in_10k.wav")
+        in_ccif = os.path.join(td, "in_ccif.wav")
+        B.write_wav(in_5k, s5k, rate)
+        B.write_wav(in_10k, s10k, rate)
+        B.write_wav(in_ccif, s_ccif, rate)
+
+        def render_and_measure(tag, extra_sets=None, extra_texts=None):
+            ns = SimpleNamespace(
+                cand_set=base_sets + list(extra_sets or []),
+                cand_text=base_texts + list(extra_texts or []),
+                cand_trim_db=0.0, cand_pre=None, cand_post=None,
+            )
+            dev = B.Device(spec, "cand", ns)
+            o5 = os.path.join(td, f"{tag}_5k.wav")
+            o10 = os.path.join(td, f"{tag}_10k.wav")
+            oc = os.path.join(td, f"{tag}_ccif.wav")
+            dev.render([(in_5k, o5), (in_10k, o10), (in_ccif, oc)], rate, lambda m: None)
+            y5, _ = B.read_wav(o5)
+            y10, _ = B.read_wav(o10)
+            yc, _ = B.read_wav(oc)
+            a5, thd5, f5 = _measure_tone_aliasing(y5[:, 0], 5003.0, rate)
+            a10, thd10, f10 = _measure_tone_aliasing(y10[:, 0], 10007.0, rate)
+            cc = _measure_ccif_imd(yc[:, 0], 19000.0, 20000.0, rate)
+            return dev, {
+                "alias_5k_dbc": a5,
+                "alias_10k_dbc": a10,
+                "worst_alias_dbc": round(max(a5, a10), 2),
+                "thd_5k_dbc": thd5,
+                "thd_10k_dbc": thd10,
+                "fund_5k_dbfs": f5,
+                "fund_10k_dbfs": f10,
+                "ccif": cc,
+                "latency_samples": int(dev.reported_latency or 0),
+            }
+
+        dev0, base_row = render_and_measure("base")
+        os_param = None
+        as_param = None
+        plist = []
+        if dev0.kind == "plugin":
+            plist = _list_plugin_params(dev0.arg).get("parameters") or []
+            exact_os = [p for p in plist if p["name"].strip().lower() in ("oversample", "oversampling", "os live", "os")]
+            other_os = [p for p in plist if _ALIAS_OS_PARAM_RX.search(p["name"]) and not _ALIAS_OS_IGNORE_RX.search(p["name"])]
+            os_param = exact_os[0] if exact_os else (other_os[0] if other_os else None)
+            exact_as = [p for p in plist if p["name"].strip().lower() in ("alias shift", "aliasshift")]
+            other_as = [p for p in plist if _ALIAS_SHIFT_PARAM_RX.search(p["name"])]
+            as_param = exact_as[0] if exact_as else (other_as[0] if other_as else None)
+
+        os_only_row = None
+        os_as_row = None
+        chosen_os_label = os_test_text
+        if os_param is not None:
+            scale = [str(s) for s in (os_param.get("scale") or [])]
+            extra_os_sets, extra_os_texts = [], []
+            if scale:
+                picks = [s for s in scale if re.search(r"\b4x\b", s, re.I)] or [s for s in scale if re.search(r"\b(?:2x|8x|on|high)\b", s, re.I)]
+                chosen_os_label = picks[0] if picks else scale[min(len(scale) - 1, max(1, len(scale) // 2))]
+                extra_os_texts = [f"{os_param['name']}={chosen_os_label}"]
+            else:
+                extra_os_sets = [f"{os_param['index']}=0.67"]
+                chosen_os_label = "ON"
+
+            as_off_sets = [f"{as_param['index']}=0"] if as_param is not None else []
+            as_on_sets = [f"{as_param['index']}=1"] if as_param is not None else []
+            _, os_only_row = render_and_measure("os_only", extra_sets=extra_os_sets + as_off_sets, extra_texts=extra_os_texts)
+            if as_param is not None:
+                _, os_as_row = render_and_measure("os_as", extra_sets=extra_os_sets + as_on_sets, extra_texts=extra_os_texts)
+
+    src_info = _scan_source_oversampling(source_dir)
+    errors, warnings = [], []
+    worst = base_row["worst_alias_dbc"]
+
+    # Source checks
+    if src_info["scanned"] and not accepted_no_oversample:
+        if src_info["has_oversampler"] and not src_info["has_alias_shift"]:
+            errors.append(
+                f"MISSING_ALIAS_SHIFT: Source has oversampling ({', '.join(src_info['oversample_hits'][:3])}) without ALIAS SHIFT (Dane standard requires Oversampler.h + AliasShift.h)"
+            )
+        if require_oversampling and src_info["has_nonlinear_dsp"] and not src_info["has_oversampler"]:
+            errors.append(
+                f"MISSING_OVERSAMPLING: Source uses nonlinear DSP ({', '.join(src_info['nonlinear_hits'][:3])}) without Oversampler + ALIAS SHIFT"
+            )
+        elif src_info["has_nonlinear_dsp"] and not src_info["has_oversampler"]:
+            warnings.append(
+                f"Nonlinear DSP detected in source ({', '.join(src_info['nonlinear_hits'][:3])}) without Oversampler.h + AliasShift.h"
+            )
+
+    # Plugin parameter + toggle checks
+    if dev0.kind == "plugin":
+        if os_param is not None and as_param is None:
+            errors.append(f"MISSING_ALIAS_SHIFT: Plugin exposes oversampling param '{os_param['name']}' without an 'Alias Shift' control")
+        if os_param is not None and not allow_default_on:
+            dtxt = str(os_param.get("text") or "").strip().lower()
+            dval = float(os_param.get("default") or 0.0)
+            if dval > 0.01 and dtxt not in ("off", "1x", "none", "bypass", "disabled"):
+                errors.append(f"OVERSAMPLE_DEFAULT_NOT_OFF: '{os_param['name']}' defaults to '{os_param.get('text')}' ({dval:.2f}) instead of OFF")
+        if os_only_row is not None:
+            add_lat = os_only_row["latency_samples"] - base_row["latency_samples"]
+            if add_lat > 32:
+                warnings.append(f"Oversampling adds {add_lat} samples ({add_lat*1000.0/rate:.2f} ms); Dane Min-Phase Oversampler + AliasShift adds 7 smp (0.15 ms)")
+            if os_as_row is not None and os_as_row["latency_samples"] != os_only_row["latency_samples"]:
+                errors.append(
+                    f"ALIAS_SHIFT_LATENCY_MISMATCH: OS only latency={os_only_row['latency_samples']} smp vs OS + ALIAS SHIFT={os_as_row['latency_samples']} smp"
+                )
+            if worst > -80.0:
+                if os_only_row["worst_alias_dbc"] > worst - 3.0 and os_only_row["worst_alias_dbc"] > -80.0:
+                    errors.append(
+                        f"OVERSAMPLE_NO_EFFECT: '{os_param['name']}'={chosen_os_label} barely reduced aliasing ({worst:+.1f} -> {os_only_row['worst_alias_dbc']:+.1f} dBc)"
+                    )
+                if os_as_row is not None and os_as_row["worst_alias_dbc"] > os_only_row["worst_alias_dbc"] + 0.5 and os_as_row["worst_alias_dbc"] > -85.0:
+                    errors.append(
+                        f"ALIAS_SHIFT_WORSE: ALIAS SHIFT degraded aliasing ({os_only_row['worst_alias_dbc']:+.1f} -> {os_as_row['worst_alias_dbc']:+.1f} dBc)"
+                    )
+
+    # Measured baseline aliasing threshold check
+    if worst > max_alias_dbc and not accepted_no_oversample:
+        if os_param is None:
+            if dev0.kind == "plugin":
+                errors.append(f"MISSING_OVERSAMPLING: Measured aliasing {worst:+.1f} dBc exceeds {max_alias_dbc:+.1f} dBc and plugin has no Oversampling + ALIAS SHIFT control")
+            else:
+                errors.append(f"HIGH_ALIASING: Measured aliasing {worst:+.1f} dBc exceeds {max_alias_dbc:+.1f} dBc")
+        elif os_as_row is not None and os_as_row["worst_alias_dbc"] > max_alias_dbc and os_only_row["worst_alias_dbc"] > max_alias_dbc:
+            errors.append(
+                f"HIGH_ALIASING_EVEN_WITH_OS: Baseline {worst:+.1f} dBc; with {chosen_os_label}+ALIAS SHIFT still {os_as_row['worst_alias_dbc']:+.1f} dBc (> {max_alias_dbc:+.1f} dBc)"
+            )
+        elif os_only_row is not None and os_as_row is None and os_only_row["worst_alias_dbc"] > max_alias_dbc:
+            errors.append(f"HIGH_ALIASING_EVEN_WITH_OS: {chosen_os_label} still {os_only_row['worst_alias_dbc']:+.1f} dBc (> {max_alias_dbc:+.1f} dBc)")
+
+    passed = len(errors) == 0
+    if passed and os_param is not None and os_as_row is not None:
+        summary = (
+            f"PASS: base={worst:+.1f} dBc, {chosen_os_label}={os_only_row['worst_alias_dbc']:+.1f} dBc, "
+            f"+ALIAS SHIFT={os_as_row['worst_alias_dbc']:+.1f} dBc (lat {os_only_row['latency_samples']}=={os_as_row['latency_samples']} smp)"
+        )
+    elif passed and worst <= -80.0 and os_param is None:
+        summary = f"PASS: Linear / alias-free (worst={worst:+.1f} dBc)"
+    elif passed:
+        summary = f"PASS: aliasing={worst:+.1f} dBc (<= {max_alias_dbc:+.1f} dBc)"
+    else:
+        summary = f"FAIL ({len(errors)} errors): {errors[0]}"
+
+    out_json = os.path.join(out_dir, "aliasing.json")
+    out_md = os.path.join(out_dir, "ALIASING.md")
+    out_png = os.path.join(out_dir, "aliasing-sheet.png")
+    res = {
+        "bench": "0.12.0",
+        "device": spec,
+        "rate": rate,
+        "passed": passed,
+        "summary": summary,
+        "max_alias_dbc": max_alias_dbc,
+        "os_param_name": os_param["name"] if os_param else None,
+        "os_default_text": os_param.get("text") if os_param else None,
+        "as_param_name": as_param["name"] if as_param else None,
+        "os_test_choice": chosen_os_label,
+        "baseline": base_row,
+        "os_only": os_only_row,
+        "os_plus_as": os_as_row,
+        "source": src_info,
+        "errors": errors,
+        "warnings": warnings,
+    }
+    json.dump(res, open(out_json, "w"), indent=2)
+    _draw_aliasing_sheet(res, out_png)
+    L = [
+        f"# AIM Benchmark 0.12.0 — Anti-Aliasing & Oversampling Audit: `{spec}`",
+        "",
+        f"**Result: {'PASS' if passed else 'FAIL'}** (`{summary}`)",
+        "",
+        "| State | Latency (smp) | 5 kHz Alias (dBc) | 10 kHz Alias (dBc) | Worst (dBc) | CCIF d2 (1 kHz) | CCIF d3 (18 kHz) |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+        f"| Baseline (default) | {base_row['latency_samples']} | {base_row['alias_5k_dbc']:+.1f} | {base_row['alias_10k_dbc']:+.1f} | {base_row['worst_alias_dbc']:+.1f} | {base_row['ccif']['d2_1k_dbc']:+.1f} | {base_row['ccif']['d3_18k_dbc']:+.1f} |",
+    ]
+    if os_only_row:
+        L.append(
+            f"| Oversample `{chosen_os_label}` | {os_only_row['latency_samples']} | {os_only_row['alias_5k_dbc']:+.1f} | {os_only_row['alias_10k_dbc']:+.1f} | {os_only_row['worst_alias_dbc']:+.1f} | {os_only_row['ccif']['d2_1k_dbc']:+.1f} | {os_only_row['ccif']['d3_18k_dbc']:+.1f} |"
+        )
+    if os_as_row:
+        L.append(
+            f"| Oversample `{chosen_os_label}` + ALIAS SHIFT | {os_as_row['latency_samples']} | {os_as_row['alias_5k_dbc']:+.1f} | {os_as_row['alias_10k_dbc']:+.1f} | {os_as_row['worst_alias_dbc']:+.1f} | {os_as_row['ccif']['d2_1k_dbc']:+.1f} | {os_as_row['ccif']['d3_18k_dbc']:+.1f} |"
+        )
+    if errors or warnings:
+        L += ["", "## Findings"]
+        L += [f"- **FAIL**: {e}" for e in errors]
+        L += [f"- **WARN**: {w}" for w in warnings]
+    open(out_md, "w").write("\n".join(L) + "\n")
+    return res
+
+
+def main_aliasing(argv):
+    ap = argparse.ArgumentParser(prog="aim-bench aliasing", description="Audit high-frequency aliasing, Oversampling + ALIAS SHIFT controls, and latency parity")
+    ap.add_argument("device", help="plugin:/path.vst3, path.vst3/.component, or builtin:*")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--rate", type=int, default=48000)
+    ap.add_argument("--set", dest="sets", action="append", default=[])
+    ap.add_argument("--text", dest="texts", action="append", default=[])
+    ap.add_argument("--source", default="")
+    ap.add_argument("--max-alias-dbc", type=float, default=-70.0)
+    ap.add_argument("--require-oversampling", action="store_true")
+    ap.add_argument("--allow-default-on", action="store_true")
+    ap.add_argument("--accepted-no-oversample", action="store_true")
+    ap.add_argument("--os-test-text", default="4x")
+    a = ap.parse_args(argv)
+    res = audit_aliasing(
+        a.device, a.out, rate=a.rate, sets=a.sets, texts=a.texts,
+        source_dir=a.source or None, max_alias_dbc=a.max_alias_dbc,
+        require_oversampling=a.require_oversampling, allow_default_on=a.allow_default_on,
+        accepted_no_oversample=a.accepted_no_oversample, os_test_text=a.os_test_text,
+    )
+    print(res["summary"])
+    for e in res["errors"]:
+        print("  FAIL:", e)
+    for w in res["warnings"]:
+        print("  WARN:", w)
+    print(f"Report: {os.path.join(a.out, 'ALIASING.md')}")
+    return 0 if res["passed"] else 1

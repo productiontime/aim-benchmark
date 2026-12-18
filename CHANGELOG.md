@@ -2,6 +2,14 @@
 
 All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
 
+## [v0.12.5] — 2026-12-18
+
+### Added
+- **Anti-Aliasing & Oversampling + ALIAS SHIFT Audit (`aim-bench aliasing` & `audio-aliasing` gate)**
+  - Measures folded aliasing on `5003 Hz`, `10007 Hz`, and `19+20 kHz` CCIF test signals via 4-term Blackman-Harris FFT (`aliasing.json`, `ALIASING.md`, `aliasing-sheet.png`).
+  - Checks source code and plugin parameters so nonlinear DSP/aliasing stages expose Oversampling + `ALIAS SHIFT` (`OFF` by default for zero latency, paired latency parity between ON and OFF, and measurable aliasing drop).
+  - Wires `audio-aliasing` automatically into `aim-bench gate new` across `general`, `compressor`, and `eq` profiles.
+
 ## [v0.12.4] — 2026-12-18
 
 ### Added & Fixed
