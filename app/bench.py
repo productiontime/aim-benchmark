@@ -59,7 +59,7 @@ sys.path.insert(0, HERE)
 import plots as P
 import blocks as K
 
-VERSION = "0.12.3"
+VERSION = "0.12.4"
 BENCHHOST = os.path.join(HERE, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
 BUSCAPTURE = os.path.join(HERE, "bin", "BusCapture")
 HW_DEVICE = "Universal Audio Thunderbolt"

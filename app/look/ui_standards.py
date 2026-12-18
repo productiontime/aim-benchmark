@@ -890,7 +890,7 @@ def audit_eq_filter_behavior(out_dir, source_dir=None, bundle=None, eq_config=No
             import numpy as np
             sys.path.insert(0, AIM_VER_DIR)
             import bench as B
-            bh = os.path.join(AIM_VER_DIR, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
+            bh = os.path.join(AIM_VER_DIR, "bin", "BenchHost")
             sr = 48000
             dur = 1.5
             n = int(sr * dur)
@@ -1151,13 +1151,14 @@ def audit_ui_brand_hygiene(
 # ------------------------------------------------------------------ 5. UI-SPECTRUM (anti-boxy Pro-Q 3 smooth FFT)
 REF_DISPLAY_STANDARDS = os.path.join(AIM_VER_DIR, "signals", "visual-refs", "DISPLAY-STANDARDS.md")
 REF_SPECTRUM_GOOD_BAD = os.path.join(AIM_VER_DIR, "signals", "visual-refs", "spectrum-good-proq3-vs-bad-dc.png")
+REF_SPECTRUM_OPTION_A = os.path.join(AIM_VER_DIR, "signals", "visual-refs", "spectrum-option-a-gaussian.png")
 REF_SPECTRUM_BOXY = os.path.join(AIM_VER_DIR, "signals", "visual-refs", "spectrum-bad-boxy-example.png")
 REF_KICK_WAV = os.path.join(AIM_VER_DIR, "signals", "ref-kick-lonlioni-04.wav")
 REF_KICK_LOOP_WAV = os.path.join(AIM_VER_DIR, "signals", "ref-kick-lonlioni-04-120bpm.wav")
 
 
-def _detect_boxy_spectrum_stairsteps(png_path):
-    """Detect flat horizontal stair-step plateaus on neutral-grey FFT spectrum curves."""
+def _detect_skyscraper_blocks(png_path):
+    """Detect faint or tinted flat-top boxcar skyscrapers with sheer vertical flanks against dark spectrum canvas."""
     try:
         import numpy as np
         from PIL import Image
@@ -1168,12 +1169,61 @@ def _detect_boxy_spectrum_stairsteps(png_path):
     if H < 80 or W < 120:
         return []
     r, g, b = im[:, :, 0], im[:, :, 1], im[:, :, 2]
-    neutral = (np.abs(r - g) < 10) & (np.abs(g - b) < 10) & (r >= 68) & (r <= 178)
+    chroma = np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
     luma = (r + g + b) // 3
-    y_lo, y_hi = int(H * 0.22), int(H * 0.89)
+    y_lo, y_hi = int(H * 0.18), int(H * 0.90)
+    max_run = int(W * 0.45)
+    min_run = max(10, int(W * 0.016))
+    plateaus = {}
+
+    roof = np.zeros((H, W), dtype=bool)
+    if H > 18:
+        top_l = luma[6:-8, :]
+        abv_l = luma[1:-13, :]
+        ins_l = luma[12:-2, :]
+        roof[6:-8, :] = (abv_l <= 34) & (chroma[6:-8, :] <= 42) & ((top_l - abv_l) >= 8) & ((top_l - ins_l) >= 5)
+
+    for y in range(max(20, y_lo), min(H - 28, y_hi)):
+        row = roof[y - 2] | roof[y - 1] | roof[y] | roof[y + 1]
+        run = 0
+        for x in range(W + 1):
+            if x < W and row[x]:
+                run += 1
+            else:
+                if min_run <= run <= max_run:
+                    x0, x1 = x - run, x - 1
+                    if x0 >= 8 and x1 + 8 < W:
+                        mid0, mid1 = x0 + 2, max(x0 + 3, x1 - 1)
+                        in_med = float(np.median(luma[y + 5:y + 22, mid0:mid1]))
+                        out_l = float(np.median(luma[y + 5:y + 22, x0 - 7:x0 - 2]))
+                        out_r = float(np.median(luma[y + 5:y + 22, x1 + 2:x1 + 7]))
+                        sky_max = float(np.percentile(luma[y - 6:y - 2, x0:x1], 80))
+                        if out_l <= 28 and out_r <= 28 and (in_med - out_l >= 5.0) and (in_med - out_r >= 5.0) and sky_max <= 34.0:
+                            bkt = y // 8
+                            if bkt not in plateaus or run > plateaus[bkt][2]:
+                                plateaus[bkt] = (y, x0, run)
+                run = 0
+    return sorted(plateaus.values())
+
+
+def _detect_boxy_spectrum_stairsteps(png_path):
+    """Detect flat horizontal stair-step plateaus and flat-top boxcar skyscrapers on spectrum plots."""
+    try:
+        import numpy as np
+        from PIL import Image
+        im = np.asarray(Image.open(png_path).convert("RGB"), dtype=np.int16)
+    except Exception:
+        return []
+    H, W = im.shape[0], im.shape[1]
+    if H < 80 or W < 120:
+        return []
+    r, g, b = im[:, :, 0], im[:, :, 1], im[:, :, 2]
+    luma = (r + g + b) // 3
+    y_lo, y_hi = int(H * 0.18), int(H * 0.90)
     max_run = int(W * 0.45)
 
     plateaus = {}
+    neutral = (np.abs(r - g) < 10) & (np.abs(g - b) < 10) & (r >= 68) & (r <= 178)
     for y in range(max(4, y_lo), min(H - 4, y_hi)):
         row = neutral[y]
         run = 0
@@ -1185,7 +1235,7 @@ def _detect_boxy_spectrum_stairsteps(png_path):
                     x0 = x - run
                     above_diff = float(np.median(luma[y, x0:x]) - np.median(luma[y - 3, x0:x]))
                     if above_diff >= 12.0:
-                        bucket = y // 4
+                        bucket = y // 6
                         if bucket not in plateaus or run > plateaus[bucket][2]:
                             plateaus[bucket] = (y, x0, run)
                 run = 0
@@ -1193,9 +1243,14 @@ def _detect_boxy_spectrum_stairsteps(png_path):
             x0 = W - run
             above_diff = float(np.median(luma[y, x0:W]) - np.median(luma[y - 3, x0:W]))
             if above_diff >= 12.0:
-                bucket = y // 4
+                bucket = y // 6
                 if bucket not in plateaus or run > plateaus[bucket][2]:
                     plateaus[bucket] = (y, x0, run)
+
+    for hit in _detect_skyscraper_blocks(png_path):
+        bkt = hit[0] // 8
+        if bkt not in plateaus or hit[2] > plateaus[bkt][2]:
+            plateaus[bkt] = hit
     return sorted(plateaus.values())
 
 
@@ -1209,13 +1264,13 @@ def audit_ui_spectrum(out_dir, source_dir=None, pictures=None, accepted=None):
 
     for rel, _, _, code_lines, stripped in files:
         has_fft_draw = bool(
-            re.search(r"(fftMag|scSpectrum|specPath|spectrumPath|paintSpectrum)", stripped)
-            and re.search(r"(Path|lineTo|paint)", stripped)
+            re.search(r"(fftMag|scSpectrum|specPath|spectrumPath|paintSpectrum|dbAt\s*\(|\bspec\s*\[|\bshown\s*\[)", stripped)
+            and re.search(r"(Path|lineTo|strokePath|fillCurve|yForDb|yFor\s*\(|paint)", stripped)
         )
         has_fft_cfg = bool(re.search(r"\b(kFftOrder|kFftSize|performFrequencyOnlyForwardTransform|dsp::FFT)\b", stripped))
         if has_fft_cfg:
             fft_cfg_files.append(rel)
-            for m in re.finditer(r"\b(?:kFftOrder|fftOrder)\s*=\s*(\d+)", stripped):
+            for m in re.finditer(r"\b(?:kFftOrder|fftOrder|order)\s*=\s*(\d+)", stripped):
                 ord_val = int(m.group(1))
                 if ord_val < 12:
                     ln = stripped[:m.start()].count("\n") + 1
@@ -1227,7 +1282,7 @@ def audit_ui_spectrum(out_dir, source_dir=None, pictures=None, accepted=None):
                         "msg": (
                             f"{rel}:{ln}: Spectrum FFT order is {ord_val} ({1 << ord_val} pts — coarse ~{48000 // (1 << ord_val)} Hz/bin), "
                             "causing wide boxy stair-steps in sub-bass (`20–150 Hz`). Use `order >= 12` (`>= 4096`, ideally `8192` / zero-padded) "
-                            f"for Pro-Q 3-smooth curves (reference: `{REF_SPECTRUM_GOOD_BAD}`)."
+                            f"with Option A Gaussian log smoothing (`{REF_SPECTRUM_OPTION_A}`)."
                         ),
                     })
             for m in re.finditer(r"\bkFftSize\s*=\s*(\d+)\s*;", stripped):
@@ -1241,11 +1296,41 @@ def audit_ui_spectrum(out_dir, source_dir=None, pictures=None, accepted=None):
                         "line": ln,
                         "msg": f"{rel}:{ln}: Spectrum FFT size `kFftSize = {sz}` is under `4096` — too coarse for smooth low-end spectrum curves.",
                     })
+            # Check for unweighted fractional-octave "boxcar" bin averaging loops (flat-top skyscraper blocks on tonal signals)
+            for ln, line in enumerate(code_lines, 1):
+                if re.search(r"\bfor\s*\(\s*int\s+\w+\s*=\s*(?:k0|b0|loBin|bin0|startBin)\s*;", line):
+                    blk = "\n".join(code_lines[max(0, ln - 4):min(len(code_lines), ln + 6)])
+                    has_unweighted_avg = bool(re.search(r"(acc|pw|sum|pwr)\s*\+=|/\s*(?:n|\(\s*(?:k1|b1)\s*-\s*(?:k0|b0)\s*\+\s*1\s*\))", blk))
+                    has_bell_kernel = bool(re.search(r"(std::exp\s*\(|expf\s*\(|gauss|gaussian|0\.085|log2\s*\()", blk, re.I)) and bool(re.search(r"(std::exp|expf|gauss)", blk, re.I))
+                    if has_unweighted_avg and not has_bell_kernel:
+                        issues.append({
+                            "kind": "boxcar-bin-averaging",
+                            "severity": "error",
+                            "file": rel,
+                            "line": ln,
+                            "msg": (
+                                f"{rel}:{ln}: Unweighted rectangular ('boxcar') FFT bin averaging creates flat-top skyscraper cliffs on tonal signals. "
+                                "Use Dane's Option A Smooth Musical standard: Gaussian log-frequency weighting (`sigma = 0.085` octaves, "
+                                "`w = std::exp(-0.5f * (dOct / 0.085f) * (dOct / 0.085f))`) summed across weighted bins "
+                                f"(reference: `{REF_SPECTRUM_OPTION_A}`)."
+                            ),
+                        })
 
         if has_fft_draw:
             spec_ui_files.append(rel)
             last_int_bin_ln = -10
             for ln, line in enumerate(code_lines, 1):
+                if re.search(r"if\s*\(\s*(?:spec|shown)\s*\[[^\]]+\]\s*<\s*-\d+(?:\.\d+)?f?\s*\)\s*continue\s*;", line):
+                    issues.append({
+                        "kind": "spectrum-floor-skip-bridge",
+                        "severity": "warn",
+                        "file": rel,
+                        "line": ln,
+                        "msg": (
+                            f"{rel}:{ln}: Spectrum draw skips bins below floor (`continue;`), which draws straight diagonal bridges "
+                            "between peaks instead of dropping smoothly to the floor. Clamp quiet bins cleanly to plot bottom."
+                        ),
+                    })
                 if re.search(r"int\s+bin\s*=", line):
                     ctx = "\n".join(code_lines[max(0, ln - 1):min(len(code_lines), ln + 3)])
                     if re.search(r"\(\s*int\s*\)\s*(?:std::round\s*)?\(", ctx) and not re.search(r"\b(frac|lerp|interp|cubic|spline|bin1|bin2|jmap)\b", ctx, re.I):
@@ -1287,17 +1372,19 @@ def audit_ui_spectrum(out_dir, source_dir=None, pictures=None, accepted=None):
 
     pics = _expand_pictures(pictures)
     for p in pics:
+        sky_hits = _detect_skyscraper_blocks(p)
         hits = _detect_boxy_spectrum_stairsteps(p)
-        if len(hits) >= 2:
+        if sky_hits or len(hits) >= 2:
+            top_hit = (sky_hits or hits)[0]
             issues.append({
                 "kind": "boxy-stairstep-spectrum",
                 "severity": "error",
                 "file": os.path.basename(p),
                 "line": 0,
                 "msg": (
-                    f"{os.path.basename(p)}: Boxy FFT stair-step spectrum detected ({len(hits)} horizontal plateau tiers >=20px, "
-                    f"e.g. y={hits[0][0]} w={hits[0][2]}px, y={hits[1][0]} w={hits[1][2]}px). Use FFT >= 4096, log-bin interpolation, "
-                    "and smooth curve rendering."
+                    f"{os.path.basename(p)}: Boxy flat-top / skyscraper spectrum detected "
+                    f"({len(hits)} plateau(s), top y={top_hit[0]} w={top_hit[2]}px). Use FFT >= 4096 with Dane's Option A Smooth Musical "
+                    f"Gaussian log weighting (`sigma = 0.085` octaves; `{REF_SPECTRUM_OPTION_A}`) and smooth spline rendering."
                 ),
             })
 
@@ -2144,7 +2231,7 @@ def audit_ui_value_formatting(out_dir, source_dir=None, pictures=None, bundle=No
                 })
 
     # Live plugin binary parameter display check via BenchHost
-    benchhost = os.path.join(AIM_VER_DIR, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
+    benchhost = os.path.join(AIM_VER_DIR, "bin", "BenchHost")
     hw_rxs = [re.compile(x["match"] if isinstance(x, dict) else str(x), re.I) for x in (accepted_hardware_dials or [])]
     suppressed_hw = []
     if bundle and os.path.exists(bundle) and os.path.exists(benchhost):

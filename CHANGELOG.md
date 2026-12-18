@@ -2,6 +2,15 @@
 
 All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
 
+## [v0.12.4] — 2026-12-18
+
+### Added & Fixed
+- **Option A Smooth Musical Gaussian Spectrum Standard (`ui-spectrum` & `gate new --profile general|compressor|eq`)**
+  - Rejects unweighted `[lo, hi]` boxcar bin-averaging loops across FFT helpers (`boxcar-bin-averaging`) and prescribes log-frequency Gaussian weighting (`sigma = 0.085` octaves) with continuous spline rendering (`app/signals/visual-refs/spectrum-option-a-gaussian.png`).
+  - Upgrades screenshot stair-step plateau detection (`_detect_skyscraper_blocks`) to catch faint tinted flat-top skyscraper cliffs against dark analyzer canvases while keeping clean diagonal slopes free of false positives.
+  - Advises on `< floorDb` point-skip straight-line bridges (`spectrum-floor-skip-bridge`).
+  - Wires `ui-spectrum` into `aim-bench gate new` for ALL profiles (`general`, `compressor`, and `eq`).
+
 ## [v0.12.3] — 2026-12-17
 
 ### Added

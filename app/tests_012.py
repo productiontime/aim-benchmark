@@ -709,6 +709,93 @@ def test_ref_parity(td):
     print("PASS: ref-parity active-state extraction, missing controls fail, lying inventory fail, idle fail, clean pass")
 
 
+def test_ui_spectrum_boxcar_and_option_a(td):
+    """ui-spectrum: reject unweighted boxcar octave averaging + flat-top skyscrapers; pass Option A Gaussian & general gate."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    sp_dir = os.path.join(td, "sp_opt_a")
+    os.makedirs(sp_dir, exist_ok=True)
+
+    # 1. Unweighted boxcar C++ (BandScopeFeed / Spectrum.inc style) -> FAIL boxcar-bin-averaging
+    bad_src = os.path.join(sp_dir, "bad_src")
+    _write_file(
+        os.path.join(bad_src, "BandScopeFeed.h"),
+        """
+        struct Analyser {
+            static constexpr int order = 12, size = 1 << order;
+            juce::dsp::FFT fft { order };
+            float dbAt(float hz) const {
+                const float binHz = (float) sr / (float) size, lo = hz * 0.944f, hi = hz * 1.059f;
+                const int k0 = juce::jlimit(1, size / 2, (int)(lo / binHz)), k1 = juce::jlimit(k0, size / 2, (int)std::ceil(hi / binHz));
+                double acc = 0; int n = 0; for (int k = k0; k <= k1; ++k) { acc += std::pow(10.0, db[(size_t)k] / 10.0); ++n; }
+                return n > 0 ? (float)(10.0 * std::log10(acc / n + 1e-12)) : -120.0f;
+            }
+        };
+        """,
+    )
+    rb = subprocess.run([PY, BENCH, "ui-spectrum", "--source", bad_src, "--out", os.path.join(sp_dir, "bad_src_out")], capture_output=True, text=True)
+    jb = json.load(open(os.path.join(sp_dir, "bad_src_out", "ui-spectrum.json")))
+    assert rb.returncode == 1 and any(i["kind"] == "boxcar-bin-averaging" for i in jb["issues"]), jb
+
+    # 2. Option A Gaussian log-frequency weighting (sigma = 0.085 octaves) -> PASS
+    good_src = os.path.join(sp_dir, "good_src")
+    _write_file(
+        os.path.join(good_src, "BandScopeFeed.h"),
+        """
+        struct Analyser {
+            static constexpr int order = 12, size = 1 << order;
+            juce::dsp::FFT fft { order };
+            float dbAt(float hz) const {
+                constexpr float sigma = 0.085f;
+                const float binHz = (float) sr / (float) size, lo = hz * 0.78f, hi = hz * 1.28f;
+                const int k0 = juce::jlimit(1, size / 2, (int)(lo / binHz)), k1 = juce::jlimit(k0, size / 2, (int)std::ceil(hi / binHz));
+                double acc = 0.0, wsum = 0.0;
+                for (int k = k0; k <= k1; ++k) {
+                    const float dOct = std::log2(std::max(1.0f, k * binHz) / hz);
+                    const double w = std::exp(-0.5 * (dOct / sigma) * (dOct / sigma));
+                    acc += w * std::pow(10.0, db[(size_t)k] / 10.0);
+                    wsum += w;
+                }
+                return wsum > 1e-12 ? (float)(10.0 * std::log10(acc / wsum + 1e-12)) : -120.0f;
+            }
+        };
+        """,
+    )
+    rg = subprocess.run([PY, BENCH, "ui-spectrum", "--source", good_src, "--out", os.path.join(sp_dir, "good_src_out")], capture_output=True, text=True)
+    assert rg.returncode == 0, rg.stdout
+
+    # 3. Synthetic faint skyscraper PNG vs smooth Gaussian PNG
+    sky_p = os.path.join(sp_dir, "sky.png")
+    im_s = Image.new("RGB", (600, 360), (14, 16, 22))
+    ds = ImageDraw.Draw(im_s)
+    ds.rectangle([180, 110, 236, 320], fill=(35, 36, 42))
+    ds.line([(180, 110), (236, 110)], fill=(110, 125, 140), width=1)
+    ds.rectangle([340, 180, 412, 320], fill=(32, 33, 38))
+    ds.line([(340, 180), (412, 180)], fill=(70, 72, 78), width=1)
+    im_s.save(sky_p)
+    r_sky = subprocess.run([PY, BENCH, "ui-spectrum", "--pictures", sky_p, "--out", os.path.join(sp_dir, "sky_out")], capture_output=True, text=True)
+    assert r_sky.returncode == 1, r_sky.stdout
+
+    opt_a_p = os.path.join(sp_dir, "opt_a.png")
+    im_g = Image.new("RGB", (600, 360), (14, 16, 22))
+    dg = ImageDraw.Draw(im_g)
+    pts = []
+    for x in range(40, 560, 2):
+        y = 320 - 180 * np.exp(-0.5 * ((x - 210) / 14.0) ** 2) - 110 * np.exp(-0.5 * ((x - 375) / 16.0) ** 2)
+        pts.append((x, float(y)))
+    dg.polygon([(pts[0][0], 320)] + pts + [(pts[-1][0], 320)], fill=(35, 38, 46))
+    dg.line(pts, fill=(185, 195, 210), width=2)
+    im_g.save(opt_a_p)
+    r_opt = subprocess.run([PY, BENCH, "ui-spectrum", "--pictures", opt_a_p, "--out", os.path.join(sp_dir, "opt_out")], capture_output=True, text=True)
+    assert r_opt.returncode == 0, r_opt.stdout
+
+    # 4. gate new --profile general now includes ui-spectrum automatically
+    req_gen = os.path.join(sp_dir, "REQ_gen.json")
+    subprocess.run([PY, BENCH, "gate", "new", "--product", "TestGen", "--profile", "general", "--out", req_gen], check=True, capture_output=True)
+    assert any(x.get("kind") == "ui-spectrum" for x in json.load(open(req_gen))["requirements"])
+    print("PASS: ui-spectrum boxcar source + skyscraper image + Option A Gaussian + general profile")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_doctor_builtins(td)
@@ -721,6 +808,7 @@ def main():
         test_ui_text_alignment(td)
         test_ui_control_readouts(td)
         test_ref_parity(td)
+        test_ui_spectrum_boxcar_and_option_a(td)
     print("ALL PASS")
 
 

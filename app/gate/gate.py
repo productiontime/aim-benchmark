@@ -79,7 +79,7 @@ its evidence files are unchanged, and the cheap checks (params-order, source-tex
 Honest limit: a receipt is a file; an agent could forge one by hand. `verify` re-hashing the evidence and re-running the
 cheap checks makes that much harder, and gate-log.jsonl keeps every run in order.
 """
-import argparse, fnmatch, glob, hashlib, json, os, re, shlex, subprocess, sys, tempfile, time
+import argparse, fnmatch, glob, hashlib, json, os, re, shlex, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__)); AIM_VER_DIR = os.path.dirname(HERE); AIM = os.path.dirname(AIM_VER_DIR)
 RECEIPTS = os.path.join(AIM, "gate-receipts"); IMGTOOL = os.path.join(AIM_VER_DIR, "bin", "ImgTool")
@@ -355,7 +355,7 @@ def k_ui_motion(R, c, d):
     return res["pass"], f"{res['passed']}/{res['total']} controls verified active", bad[:20], ev
 
 def k_params_hygiene(R, c, d):
-    benchhost = os.path.join(AIM_VER_DIR, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
+    benchhost = os.path.join(AIM_VER_DIR, "bin", "BenchHost")
     out_txt = os.path.join(d, "params-list.json")
     if c.get("list_cmd"):
         code, txt, _ = sh(subst(c["list_cmd"], R, {"out": d}), out_txt, 120)
@@ -426,7 +426,7 @@ def k_params_hygiene(R, c, d):
 def k_state_roundtrip(R, c, d):
     import math, numpy as np
     sys.path.insert(0, AIM_VER_DIR); import bench as B
-    benchhost = os.path.join(AIM_VER_DIR, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
+    benchhost = os.path.join(AIM_VER_DIR, "bin", "BenchHost")
     bundle = subst(c.get("bundle", "{build.bundle}"), R, {"out": d})
     rate = int(c.get("rate", 48000))
     sets = list(c.get("set") or [])
@@ -742,7 +742,7 @@ def verify(a):
             if not os.path.exists(p) or sha_file(p) != h: return no(f"evidence changed or missing: {p}")
     for c in R["requirements"]:                    # cheap checks again, now
         if c["kind"] in ("params-order", "source-text", "params-hygiene", "ui-resize", "ui-popups", "eq-filter-behavior", "ui-brand-hygiene", "ui-spectrum", "ui-waveform", "ui-presets-standard", "ui-chrome-standard", "ui-value-formatting", "ui-section-consistency", "ui-text-alignment", "ui-control-readouts", "ref-parity"):
-            d = os.path.join(tempfile.gettempdir(), f"aim-gate-verify-{os.getpid()}", c["id"]); os.makedirs(d, exist_ok=True)
+            d = os.path.join("/private/tmp", f"aim-gate-verify-{os.getpid()}", c["id"]); os.makedirs(d, exist_ok=True)
             fn = {
                 "params-order": k_params, "source-text": k_source_text, "params-hygiene": k_params_hygiene,
                 "ui-resize": k_ui_resize, "ui-popups": k_ui_popups,
@@ -789,10 +789,10 @@ def new(a):
         {"id": "ui-value-formatting", "asks": ["rounded numbers", "value formatting", "decimal rounding", "number rules"], "what": "All UI readouts and parameter strings follow 3-digit + unit + +dB rules (no raw floats like 0.975066%; see blocks/DaneNumbers.h)", "kind": "ui-value-formatting", "accepted_hardware_dials": []},
         {"id": "ui-section-consistency", "asks": ["section consistency", "move standard", "reuse existing pattern"], "what": "New sections reuse the plugin's existing canonical UI standard (MOVE triggers/rates/steps across RANDOM/PATTERN/HUMAN/PUSH) unless Dane approves a deviation", "kind": "ui-section-consistency", "accepted_deviations": []},
         {"id": "ui-control-readouts", "asks": ["knob readout", "hover value", "live numbers", "control readout"], "what": "Every knob, fader, and dual-thumb slider shows a live moving numeric value (always visible or hover/drag bubble like 20ms/-3%/20Hz)", "kind": "ui-control-readouts", "accepted_numberless_controls": []},
+        {"id": "ui-spectrum", "asks": ["smooth spectrum", "no skyscraper blocks", "option a gaussian"], "what": "Spectrum analyzer avoids unweighted boxcar skyscrapers / boxy sub-bass stair-steps (FFT >= 4096, Option A Gaussian log weighting sigma=0.085 oct, smooth curve)", "kind": "ui-spectrum"},
     ]
     if prof in ("compressor", "eq"):
         reqs.append({"id": "eq-filter-behavior", "asks": ["low cut high cut"], "what": "Low Cut / High Cut bands bend via Q resonance on vertical drag and support slopes", "kind": "eq-filter-behavior", "require_eq": prof == "eq"})
-        reqs.append({"id": "ui-spectrum", "asks": ["smooth spectrum"], "what": "Spectrum analyzer avoids boxy sub-bass stair-steps (FFT >= 4096, log-bin interpolation, smooth curve)", "kind": "ui-spectrum"})
     if prof == "compressor":
         reqs.append({"id": "ui-waveform", "asks": ["clean waveform", "kick scope"], "what": "Waveform displays use high-res ring buffers and curved/peak-envelope rendering tested on ref-kick-lonlioni-04.wav", "kind": "ui-waveform"})
     if lay:
