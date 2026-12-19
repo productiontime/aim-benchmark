@@ -2,6 +2,14 @@
 
 All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
 
+## [v0.13.0] — 2026-12-18
+
+### Added
+- **Zero-Dependency Stdio MCP Server (`aim-bench mcp` / `app/mcp_server.py`)**
+  - Exposes 10 typed JSON-RPC 2.0 MCP tools over stdio (`aim_doctor`, `aim_aliasing`, `aim_perceptual`, `aim_ab_player`, `aim_run`, `aim_study`, `aim_gate_new`, `aim_gate_run`, `aim_gate_verify`, `aim_ui_audit`) using pure Python stdlib (supports both newline-delimited JSON-RPC and `Content-Length` framing).
+- **Native 24-Bark-Band Perceptual Audibility & Masking Audit (`aim-bench perceptual` / `app/perceptual.py`)**
+  - Auto time/gain aligns reference and candidate renders (`±2048` sample FFT cross-correlation with parabolic sub-sample lag), runs 24 Zwicker critical bands with simultaneous masking spreading (`nmr_db`, `delta_db`, `lsd_db`, `mod_diff_db`), reports a `0–100` perceptual score, estimated ODG (`0.0..-4.0`), and `phase_only_alert`, writing `perceptual.json`, `PERCEPTUAL.md`, and `perceptual-sheet.png`.
+
 ## [v0.12.6] — 2026-12-18
 
 ### Added

@@ -29,6 +29,8 @@ Nothing is hidden behind one music null: every number is compared and every gap 
   bench.py mod    --ref <dev> [--cand <dev>] --out <dir>            (0.10.0: LFO rate/BPM/depth/shape & envelope follower)
   bench.py export-signalflow --chain <fitted.json> --out <sf.json>  (0.10.0: bridge fitted chain into Plugin UI Maker)
   bench.py ab-player --track "Title=wav" ... --out <ab_player.html>  (0.12.6: interactive offline Web Audio A/B match listener)
+  bench.py perceptual --ref <wav> --cand <wav> --out <dir>           (0.13.0: 24-Bark perceptual audibility & masking audit)
+  bench.py mcp                                                       (0.13.0: stdio MCP server for Claude, Codex, Antigravity)
   bench.py report-html --dir <run-dir>                              (0.10.0/0.12.6: offline A/B match player + KPI + plot HTML report)
   bench.py vectorize|shape|light|look|parts ...   (0.5.0: picture tools; see look/*.py)
   bench.py code <our source> [--area A|--def X|--callers X]   (0.7.0: where in our code, Graphify)
@@ -61,7 +63,7 @@ sys.path.insert(0, HERE)
 import plots as P
 import blocks as K
 
-VERSION = "0.12.6"
+VERSION = "0.13.0"
 BENCHHOST = os.path.join(HERE, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
 BUSCAPTURE = os.path.join(HERE, "bin", "BusCapture")
 HW_DEVICE = "Universal Audio Thunderbolt"
@@ -1095,6 +1097,10 @@ def main():
         import signalflow_export as SFE; SFE.main(sys.argv[2:]); return
     if len(sys.argv) > 1 and sys.argv[1] == "ab-player":          # 0.12.6: standardized offline A/B match listener
         import ab_player as ABP; sys.exit(ABP.main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "perceptual":         # 0.13.0: 24-Bark perceptual audibility & masking audit
+        import perceptual as PCP; sys.exit(PCP.main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "mcp":                # 0.13.0: zero-dependency stdio MCP server
+        import mcp_server as MCP; sys.exit(MCP.main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "report-html":        # 0.10.0/0.12.6: offline HTML A/B report
         import report_html as RH; RH.main(sys.argv[2:]); return
     if len(sys.argv) > 1 and sys.argv[1] == "gate":       # 0.9.0: the install gate

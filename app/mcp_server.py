@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+"""AIM Benchmark 0.13.0 — Zero-Dependency Stdio MCP Server.
+
+Exposes AIM Benchmark's audio, perceptual, anti-aliasing, A/B player, study, gate, and UI
+audits as typed Model Context Protocol (MCP) tools over stdio for Antigravity, Claude Code,
+Codex, and local agents.
+
+Zero third-party packages required (pure Python stdlib JSON-RPC 2.0).
+Supports both newline-delimited JSON-RPC (MCP 2024-11-05+ stdio) and Content-Length framing.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BENCH = os.path.join(HERE, "bench.py")
+VERSION = "0.13.0"
+
+TOOLS = [
+    {
+        "name": "aim_doctor",
+        "description": "Standalone Plugin Doctor baseline audit: unity gain, linear flatness, harmonics, self-noise, DC offset, Auto-Gain lock, and optional per-module toggle probe.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device": {"type": "string", "description": "plugin:/path.vst3, path.vst3/.component, or builtin:identity"},
+                "out": {"type": "string", "description": "Optional output folder (temp dir used if omitted)"},
+                "mode": {"type": "string", "enum": ["clean-init", "character-allowed"], "default": "clean-init"},
+                "probe_modules": {"type": "boolean", "default": False},
+                "sets": {"type": "array", "items": {"type": "string"}, "description": "Param overrides like Name=0.5"},
+                "texts": {"type": "array", "items": {"type": "string"}, "description": "Text overrides like Mode=Hard"},
+            },
+            "required": ["device"],
+        },
+    },
+    {
+        "name": "aim_aliasing",
+        "description": "Audit high-frequency folded aliasing (5 kHz, 10 kHz, 19+20 kHz CCIF), Oversampling + ALIAS SHIFT presence, OFF-by-default delay, and latency parity.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device": {"type": "string", "description": "plugin:/path.vst3, path.vst3/.component, or builtin:*"},
+                "out": {"type": "string"},
+                "source": {"type": "string", "description": "Optional plugin Source/ directory"},
+                "sets": {"type": "array", "items": {"type": "string"}},
+                "texts": {"type": "array", "items": {"type": "string"}},
+                "max_alias_dbc": {"type": "number", "default": -70.0},
+            },
+            "required": ["device"],
+        },
+    },
+    {
+        "name": "aim_perceptual",
+        "description": "Native 24-Bark-band perceptual audibility & simultaneous masking comparison (auto time/gain alignment, NMR dB, LSD, modulation delta, score 0-100, ODG estimate, phase-only null alert).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "string", "description": "Reference WAV path"},
+                "cand": {"type": "string", "description": "Candidate WAV path"},
+                "out": {"type": "string"},
+                "align": {"type": "boolean", "default": True},
+                "max_seconds": {"type": "number", "default": 30.0},
+            },
+            "required": ["ref", "cand"],
+        },
+    },
+    {
+        "name": "aim_ab_player",
+        "description": "Build the standardized 100% offline interactive HTML A/B Match Player (1-9 crossfade hotkeys, drag-to-loop waveform canvas, live 5-band spectral + T-S table).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tracks": {"type": "array", "items": {"type": "string"}, "description": 'Track specs "Label=/path.wav"'},
+                "dir": {"type": "string", "description": "Optional AIM Benchmark run folder to auto-collect ref/cand/dry WAVs"},
+                "out": {"type": "string", "description": "Output HTML path"},
+                "title": {"type": "string", "default": "AIM Benchmark — A/B Match Listener"},
+                "badge": {"type": "string", "default": "AIM A/B"},
+                "metrics": {"type": "string", "description": "Optional precomputed ab_metrics.json"},
+                "xovers": {"type": "string", "description": "Comma-separated 4 crossover frequencies in Hz"},
+                "level_match_db": {"type": "number", "default": -20.0},
+                "max_seconds": {"type": "number", "default": 15.0},
+                "write_metrics": {"type": "boolean", "default": True},
+            },
+        },
+    },
+    {
+        "name": "aim_run",
+        "description": "Full PluginDoctor-style technical comparison (response, phase, group delay, H2-H9, THD+N, IMD, multitone, dynamics, stereo, music null) between ref and cand.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "string"},
+                "cand": {"type": "string"},
+                "out": {"type": "string"},
+                "threshold": {"type": "number", "default": 1.0},
+                "rate": {"type": "integer"},
+                "ref_sets": {"type": "array", "items": {"type": "string"}},
+                "cand_sets": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["ref", "cand"],
+        },
+    },
+    {
+        "name": "aim_study",
+        "description": "Run a full recreation study (measure + optional --look + code evidence map + MATCH-1 score history).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "string"},
+                "cand": {"type": "string"},
+                "out": {"type": "string"},
+                "label": {"type": "string", "default": "mcp-run"},
+                "look": {"type": "boolean", "default": False},
+            },
+            "required": ["ref", "cand", "out"],
+        },
+    },
+    {
+        "name": "aim_gate_new",
+        "description": "Create a starter REQUIREMENTS.json pre-wired with base-level UI, EQ, preset, gear, spectrum, value-formatting, audio-baseline, audio-aliasing, and host checks.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "product": {"type": "string"},
+                "out": {"type": "string"},
+                "profile": {"type": "string", "enum": ["general", "compressor", "eq"], "default": "general"},
+                "source": {"type": "string"},
+                "bundle": {"type": "string"},
+                "pictures": {"type": "string"},
+                "layout": {"type": "string"},
+                "ref_pictures": {"type": "string"},
+                "ref_inventory": {"type": "string"},
+            },
+            "required": ["product", "out"],
+        },
+    },
+    {
+        "name": "aim_gate_run",
+        "description": "Execute a product's REQUIREMENTS.json install gate and produce gate.json + GATE.md.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "requirements": {"type": "string"},
+                "out": {"type": "string"},
+                "only": {"type": "string"},
+            },
+            "required": ["requirements"],
+        },
+    },
+    {
+        "name": "aim_gate_verify",
+        "description": "Verify whether a specific plugin bundle holds a fresh PASS receipt for REQUIREMENTS.json.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bundle": {"type": "string"},
+                "requirements": {"type": "string"},
+            },
+            "required": ["bundle", "requirements"],
+        },
+    },
+    {
+        "name": "aim_ui_audit",
+        "description": "Run any AIM Benchmark UI/EQ/reference-parity check (ui-resize, ui-popups, eq-filter-behavior, ui-brand-hygiene, ui-spectrum, ui-waveform, ui-presets-standard, ui-chrome-standard, ui-value-formatting, ui-section-consistency, ui-text-alignment, ui-control-readouts, ref-parity).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "check": {
+                    "type": "string",
+                    "enum": [
+                        "ui-resize", "ui-popups", "eq-filter-behavior", "ui-brand-hygiene",
+                        "ui-spectrum", "ui-waveform", "ui-presets-standard", "ui-chrome-standard",
+                        "ui-value-formatting", "ui-section-consistency", "ui-text-alignment",
+                        "ui-control-readouts", "ref-parity",
+                    ],
+                },
+                "out": {"type": "string"},
+                "source": {"type": "string"},
+                "pictures": {"type": "string"},
+                "bundle": {"type": "string"},
+                "layout": {"type": "string"},
+                "ref_pictures": {"type": "string"},
+                "inventory": {"type": "string"},
+            },
+            "required": ["check"],
+        },
+    },
+]
+
+
+def _default_out(prefix, requested):
+    if requested:
+        return requested
+    return tempfile.mkdtemp(prefix=f"aim-mcp-{prefix}-")
+
+
+def _try_load_json(path):
+    if path and os.path.isfile(path):
+        try:
+            with open(path, "r", errors="replace") as f:
+                return json.load(f)
+        except Exception:
+            return None
+    return None
+
+
+def _run_bench(cmd_args, json_path=None, timeout=600):
+    full = [sys.executable, BENCH] + cmd_args
+    pr = subprocess.run(full, capture_output=True, text=True, timeout=timeout)
+    payload = {
+        "exit_code": pr.returncode,
+        "stdout": pr.stdout[-6000:],
+        "stderr": pr.stderr[-2000:],
+    }
+    data = _try_load_json(json_path)
+    if data is not None:
+        payload["report_json"] = json_path
+        payload["data"] = data
+    return payload, (pr.returncode != 0)
+
+
+def _call_tool(name, args):
+    args = args or {}
+    if name == "aim_doctor":
+        out = _default_out("doctor", args.get("out"))
+        cmd = ["doctor", args["device"], "--mode", args.get("mode", "clean-init"), "--out", out]
+        if args.get("probe_modules"):
+            cmd.append("--probe-modules")
+        for s in args.get("sets") or []:
+            cmd += ["--set", s]
+        for t in args.get("texts") or []:
+            cmd += ["--text", t]
+        return _run_bench(cmd, os.path.join(out, "doctor.json"))
+
+    if name == "aim_aliasing":
+        out = _default_out("aliasing", args.get("out"))
+        cmd = ["aliasing", args["device"], "--out", out, "--max-alias-dbc", str(args.get("max_alias_dbc", -70.0))]
+        if args.get("source"):
+            cmd += ["--source", args["source"]]
+        for s in args.get("sets") or []:
+            cmd += ["--set", s]
+        for t in args.get("texts") or []:
+            cmd += ["--text", t]
+        return _run_bench(cmd, os.path.join(out, "aliasing.json"))
+
+    if name == "aim_perceptual":
+        out = _default_out("perceptual", args.get("out"))
+        cmd = ["perceptual", "--ref", args["ref"], "--cand", args["cand"], "--out", out, "--max-seconds", str(args.get("max_seconds", 30.0))]
+        if not args.get("align", True):
+            cmd.append("--no-align")
+        return _run_bench(cmd, os.path.join(out, "perceptual.json"))
+
+    if name == "aim_ab_player":
+        out_html = args.get("out") or os.path.join(tempfile.mkdtemp(prefix="aim-mcp-ab-"), "ab_player.html")
+        cmd = ["ab-player", "--out", out_html, "--title", args.get("title", "AIM Benchmark — A/B Match Listener"), "--badge", args.get("badge", "AIM A/B")]
+        for tr in args.get("tracks") or []:
+            cmd += ["--track", tr]
+        if args.get("dir"):
+            cmd += ["--dir", args["dir"]]
+        if args.get("metrics"):
+            cmd += ["--metrics", args["metrics"]]
+        if args.get("xovers"):
+            cmd += ["--xovers", args["xovers"]]
+        if args.get("level_match_db") is not None:
+            cmd += ["--level-match", str(args["level_match_db"])]
+        cmd += ["--max-seconds", str(args.get("max_seconds", 15.0))]
+        if args.get("write_metrics", True):
+            cmd.append("--write-metrics")
+        metrics_out = os.path.join(os.path.dirname(os.path.abspath(out_html)), "ab_metrics.json")
+        res, is_err = _run_bench(cmd, metrics_out)
+        res["html"] = out_html
+        return res, is_err
+
+    if name == "aim_run":
+        out = _default_out("run", args.get("out"))
+        cmd = ["run", "--ref", args["ref"], "--cand", args["cand"], "--out", out, "--threshold", str(args.get("threshold", 1.0))]
+        if args.get("rate"):
+            cmd += ["--rate", str(args["rate"])]
+        for s in args.get("ref_sets") or []:
+            cmd += ["--ref-set", s]
+        for s in args.get("cand_sets") or []:
+            cmd += ["--cand-set", s]
+        return _run_bench(cmd, os.path.join(out, "bench.json"))
+
+    if name == "aim_study":
+        cmd = ["study", "--ref", args["ref"], "--cand", args["cand"], "--out", args["out"], "--label", args.get("label", "mcp-run")]
+        if args.get("look"):
+            cmd.append("--look")
+        return _run_bench(cmd, os.path.join(args["out"], "study.json"))
+
+    if name == "aim_gate_new":
+        cmd = ["gate", "new", "--product", args["product"], "--profile", args.get("profile", "general"), "--out", args["out"]]
+        for key, flag in (("source", "--source"), ("bundle", "--bundle"), ("pictures", "--pictures"), ("layout", "--layout"), ("ref_pictures", "--ref-pictures"), ("ref_inventory", "--ref-inventory")):
+            if args.get(key):
+                cmd += [flag, args[key]]
+        return _run_bench(cmd, args["out"])
+
+    if name == "aim_gate_run":
+        cmd = ["gate", "run", "--requirements", args["requirements"]]
+        if args.get("out"):
+            cmd += ["--out", args["out"]]
+        if args.get("only"):
+            cmd += ["--only", args["only"]]
+        return _run_bench(cmd, os.path.join(args["out"], "gate.json") if args.get("out") else None)
+
+    if name == "aim_gate_verify":
+        return _run_bench(["gate", "verify", args["bundle"], "--requirements", args["requirements"]])
+
+    if name == "aim_ui_audit":
+        chk = args["check"]
+        out = _default_out(chk, args.get("out"))
+        cmd = [chk, "--out", out]
+        for key, flag in (("source", "--source"), ("pictures", "--pictures"), ("bundle", "--bundle"), ("layout", "--layout"), ("ref_pictures", "--ref-pictures"), ("inventory", "--inventory")):
+            if args.get(key):
+                cmd += [flag, args[key]]
+        return _run_bench(cmd, os.path.join(out, f"{chk}.json"))
+
+    raise ValueError(f"Unknown tool: {name}")
+
+
+def _read_message():
+    """Read one JSON-RPC message over stdin (supports both newline-delimited and Content-Length framing)."""
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None, None
+        s = line.decode("utf-8", errors="replace").strip()
+        if not s:
+            continue
+        if s.lower().startswith("content-length:"):
+            length = int(s.split(":", 1)[1].strip())
+            while True:
+                h = sys.stdin.buffer.readline()
+                if not h or h in (b"\r\n", b"\n"):
+                    break
+            body = sys.stdin.buffer.read(length)
+            return json.loads(body.decode("utf-8")), "framed"
+        return json.loads(s), "line"
+
+
+def _write_message(msg, framing):
+    raw = json.dumps(msg, separators=(",", ":")).encode("utf-8")
+    if framing == "framed":
+        sys.stdout.buffer.write(f"Content-Length: {len(raw)}\r\n\r\n".encode("ascii") + raw)
+    else:
+        sys.stdout.buffer.write(raw + b"\n")
+    sys.stdout.buffer.flush()
+
+
+def _handle(msg, framing):
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {}
+
+    if method == "initialize":
+        proto = params.get("protocolVersion") or "2024-11-05"
+        _write_message({
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {
+                "protocolVersion": proto,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "aim-benchmark", "version": VERSION},
+            },
+        }, framing)
+    elif method in ("notifications/initialized", "notifications/cancelled"):
+        return
+    elif method == "ping":
+        _write_message({"jsonrpc": "2.0", "id": mid, "result": {}}, framing)
+    elif method == "tools/list":
+        _write_message({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}, framing)
+    elif method == "tools/call":
+        tname = params.get("name")
+        targs = params.get("arguments") or {}
+        try:
+            payload, is_err = _call_tool(tname, targs)
+            _write_message({
+                "jsonrpc": "2.0",
+                "id": mid,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
+                    "isError": bool(is_err),
+                },
+            }, framing)
+        except Exception as e:
+            _write_message({
+                "jsonrpc": "2.0",
+                "id": mid,
+                "result": {
+                    "content": [{"type": "text", "text": f"Tool error ({tname}): {e}"}],
+                    "isError": True,
+                },
+            }, framing)
+    elif mid is not None:
+        _write_message({
+            "jsonrpc": "2.0",
+            "id": mid,
+            "error": {"code": -32601, "message": f"Method not found: {method}"},
+        }, framing)
+
+
+def main(argv=None):
+    del argv
+    while True:
+        try:
+            msg, framing = _read_message()
+        except Exception as e:
+            sys.stderr.write(f"[aim-mcp] parse error: {e}\n")
+            sys.stderr.flush()
+            continue
+        if msg is None:
+            break
+        _handle(msg, framing)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -934,6 +934,71 @@ def test_ab_player_standard(td):
     print("PASS: aim-bench ab-player & upgraded report-html standard (offline Web Audio + drag-to-loop + 5-band table)")
 
 
+def test_mcp_and_perceptual(td):
+    """aim-bench perceptual (24-Bark masking + FFT align) and aim-bench mcp stdio server."""
+    import math
+    import numpy as np
+    sys.path.insert(0, HERE)
+    import bench as B
+
+    pdir = os.path.join(td, "pcp_mcp")
+    os.makedirs(pdir, exist_ok=True)
+    sr = 48000
+    t = np.arange(int(2.0 * sr), dtype=np.float64) / float(sr)
+    sig = 0.25 * np.sin(2.0 * math.pi * 220.0 * t) + 0.15 * np.sin(2.0 * math.pi * 1000.0 * t) + 0.08 * np.sin(2.0 * math.pi * 3200.0 * t)
+    env = np.where((t > 0.2) & (t < 0.7), 1.0, np.where((t > 1.0) & (t < 1.5), 0.7, 0.08))
+    ref = env * sig
+    ref_p = os.path.join(pdir, "ref.wav")
+    same_p = os.path.join(pdir, "same.wav")
+    shift_p = os.path.join(pdir, "shift.wav")
+    bad_p = os.path.join(pdir, "bad.wav")
+    B.write_wav(ref_p, np.stack([ref, ref], axis=1), sr)
+    B.write_wav(same_p, np.stack([ref, ref], axis=1), sr)
+    shifted = np.concatenate([np.zeros(37), ref[:-37]]) * (10.0 ** (3.0 / 20.0))
+    B.write_wav(shift_p, np.stack([shifted, shifted], axis=1), sr)
+    bad = ref + env * (0.28 * np.sin(2.0 * math.pi * 3200.0 * t))
+    B.write_wav(bad_p, np.stack([bad, bad], axis=1), sr)
+
+    o1 = os.path.join(pdir, "out_same")
+    r1 = subprocess.run([PY, BENCH, "perceptual", "--ref", ref_p, "--cand", same_p, "--out", o1], capture_output=True, text=True)
+    assert r1.returncode == 0, r1.stdout + r1.stderr
+    j1 = json.load(open(os.path.join(o1, "perceptual.json")))
+    assert j1["perceptual_score"] >= 99.0 and j1["odg_est"] >= -0.05, j1
+
+    o2 = os.path.join(pdir, "out_shift")
+    r2 = subprocess.run([PY, BENCH, "perceptual", "--ref", ref_p, "--cand", shift_p, "--out", o2], capture_output=True, text=True)
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+    j2 = json.load(open(os.path.join(o2, "perceptual.json")))
+    assert j2["alignment"]["int_delay_samples"] == 37 and j2["perceptual_score"] >= 97.0, j2
+
+    o3 = os.path.join(pdir, "out_bad")
+    r3 = subprocess.run([PY, BENCH, "perceptual", "--ref", ref_p, "--cand", bad_p, "--out", o3], capture_output=True, text=True)
+    assert r3.returncode == 0, r3.stdout + r3.stderr
+    j3 = json.load(open(os.path.join(o3, "perceptual.json")))
+    assert j3["perceptual_score"] < 85.0, j3
+    assert any(2300 <= b["lo_hz"] <= 3800 or 2300 <= b["hi_hz"] <= 4500 for b in j3["top_audible_bands"]), j3["top_audible_bands"]
+    for fn in ("perceptual.json", "PERCEPTUAL.md", "perceptual-sheet.png"):
+        assert os.path.isfile(os.path.join(o3, fn)), fn
+
+    reqs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "aim_perceptual", "arguments": {"ref": ref_p, "cand": same_p, "out": os.path.join(pdir, "mcp_pcp")}}},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "aim_aliasing", "arguments": {"device": "builtin:identity", "out": os.path.join(pdir, "mcp_ali")}}},
+    ]
+    pr = subprocess.run([PY, BENCH, "mcp"], input="\n".join(json.dumps(x) for x in reqs) + "\n", capture_output=True, text=True, timeout=60)
+    assert pr.returncode == 0, pr.stderr
+    msgs = [json.loads(ln) for ln in pr.stdout.splitlines() if ln.strip()]
+    by_id = {m["id"]: m for m in msgs if "id" in m}
+    assert len(by_id[2]["result"]["tools"]) >= 10
+    for cid in (3, 4):
+        assert by_id[cid]["result"]["isError"] is False, by_id[cid]
+        inner = json.loads(by_id[cid]["result"]["content"][0]["text"])
+        assert inner["exit_code"] == 0 and "data" in inner, inner
+    print("PASS: aim-bench perceptual (24-Bark masking, +37 smp align, 3.2 kHz detection) & aim-bench mcp stdio server")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_doctor_builtins(td)
@@ -949,6 +1014,7 @@ def main():
         test_ui_spectrum_boxcar_and_option_a(td)
         test_aliasing_check_and_gate(td)
         test_ab_player_standard(td)
+        test_mcp_and_perceptual(td)
     print("ALL PASS")
 
 
