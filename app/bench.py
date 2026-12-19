@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIM Benchmark 0.12.0 - a scriptable, PluginDoctor-style test suite for agents (no GUI).
+"""AIM Benchmark 0.13.1 - a scriptable, PluginDoctor-style test suite for agents (no GUI).
 
 Runs the same tests on a REFERENCE and a CANDIDATE (each one a plug-in, outboard hardware through BusCapture, a command,
 a folder of earlier renders, or a built-in test device) and writes one JSON file, PNG overlay plots, report.html and a short summary.
@@ -29,7 +29,7 @@ Nothing is hidden behind one music null: every number is compared and every gap 
   bench.py mod    --ref <dev> [--cand <dev>] --out <dir>            (0.10.0: LFO rate/BPM/depth/shape & envelope follower)
   bench.py export-signalflow --chain <fitted.json> --out <sf.json>  (0.10.0: bridge fitted chain into Plugin UI Maker)
   bench.py ab-player --track "Title=wav" ... --out <ab_player.html>  (0.12.6: interactive offline Web Audio A/B match listener)
-  bench.py perceptual --ref <wav> --cand <wav> --out <dir>           (0.13.0: 24-Bark perceptual audibility & masking audit)
+  bench.py perceptual [--ref <wav>] --cand <wav> --out <dir> [--mode fixed|warp|joins] [--cuts <file|csv>] (0.13.1: 24-Bark perceptual, warp-tracking & edit-join click/dip audit)
   bench.py mcp                                                       (0.13.0: stdio MCP server for Claude, Codex, Antigravity)
   bench.py report-html --dir <run-dir>                              (0.10.0/0.12.6: offline A/B match player + KPI + plot HTML report)
   bench.py vectorize|shape|light|look|parts ...   (0.5.0: picture tools; see look/*.py)
@@ -63,7 +63,7 @@ sys.path.insert(0, HERE)
 import plots as P
 import blocks as K
 
-VERSION = "0.13.0"
+VERSION = "0.13.1"
 BENCHHOST = os.path.join(HERE, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
 BUSCAPTURE = os.path.join(HERE, "bin", "BusCapture")
 HW_DEVICE = "Universal Audio Thunderbolt"

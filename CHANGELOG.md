@@ -2,6 +2,17 @@
 
 All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
 
+## [v0.13.1] — 2026-12-18
+
+### Fixed & Added
+- **Perceptual Warp Mode (`aim-bench perceptual --mode warp`)**
+  - Tracks time-varying vocal alignment window-by-window (`200 ms` window, `100 ms` hop, local Normalized Cross-Correlation `±150 ms` default via `--max-lag-ms`) so intentional timing slides no longer look like giant errors.
+- **Edit-Join Click / Dip / Timbre-Jump Detector (`aim-bench perceptual --mode joins --cuts <file|csv>`)**
+  - Time-shift-invariant artifact detector at cut points (`JSON`/`CSV`/`TXT` or comma-separated seconds) scoring waveform slope discontinuity clicks, Bark-masked `>3 kHz` bursts (with HF noise-floor clamping and `0.0 dB` Bark audibility gating), crossfade phase-cancellation dips, and abrupt formant/timbre jumps.
+- **Upgraded Alignment (`--mode fixed`) & Version Parity**
+  - Selects the loudest active 4-second window (fixing leading-silence alignment failures), uses silence-guarded true Normalized Cross-Correlation (`±250 ms`, eliminating overlap-length bias on short 25–80 ms snippets), and applies 16-tap Hann-windowed sinc fractional shift.
+  - Bumps `VERSION` consistently to `0.13.1` across `app/bench.py`, `app/mcp_server.py`, and `app/perceptual.py`, and updates the `aim_perceptual` MCP tool schema (`mode`, `cuts`, `max_lag_ms`, optional `ref` in `joins` mode).
+
 ## [v0.13.0] — 2026-12-18
 
 ### Added

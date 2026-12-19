@@ -999,6 +999,177 @@ def test_mcp_and_perceptual(td):
     print("PASS: aim-bench perceptual (24-Bark masking, +37 smp align, 3.2 kHz detection) & aim-bench mcp stdio server")
 
 
+def test_perceptual_warp_and_joins(td):
+    """v0.13.1: VERSION parity, leading-silence & 8ms fractional slide, warp tracking, joins click/dip/timbre vs clean slide, MCP calls."""
+    import math
+    import numpy as np
+    sys.path.insert(0, HERE)
+    import bench as B
+    import mcp_server as MS
+
+    assert B.VERSION == "0.13.1", B.VERSION
+    assert MS.VERSION == "0.13.1", MS.VERSION
+
+    vdir = os.path.join(td, "pcp_0131")
+    os.makedirs(vdir, exist_ok=True)
+    sr = 48000
+
+    def vocal_wave(t_arr, f0=180.0, bright=False):
+        # Smooth FM vibrato + vocal-like harmonics
+        phase = 2.0 * math.pi * f0 * t_arr + 0.18 * np.sin(2.0 * math.pi * 5.2 * t_arr)
+        sig = 0.30 * np.sin(phase) + 0.22 * np.sin(2.0 * phase) + 0.12 * np.sin(3.0 * phase) + 0.06 * np.sin(4.0 * phase)
+        if bright:
+            sig = 0.12 * np.sin(phase) + 0.26 * np.sin(2.0 * math.pi * 2600.0 * t_arr) + 0.22 * np.sin(2.0 * math.pi * 3800.0 * t_arr)
+        return sig
+
+    def smooth_env(t_arr, t0, t1, ramp=0.025):
+        e = np.zeros_like(t_arr)
+        m = (t_arr >= t0) & (t_arr <= t1)
+        e[m] = 1.0
+        mr = (t_arr >= t0) & (t_arr < t0 + ramp)
+        mf = (t_arr > t1 - ramp) & (t_arr <= t1)
+        e[mr] = 0.5 * (1.0 - np.cos(math.pi * (t_arr[mr] - t0) / ramp))
+        e[mf] = 0.5 * (1.0 + np.cos(math.pi * (t_arr[mf] - (t1 - ramp)) / ramp))
+        return e
+
+    # 1. Leading silence (5.0 s) + vocal phrase shifted +384 samples (8.0 ms)
+    t_ls = np.arange(int(6.5 * sr), dtype=np.float64) / float(sr)
+    ls_env = smooth_env(t_ls, 5.05, 6.25, 0.04) * (0.65 + 0.35 * np.sin(2.0 * math.pi * 3.1 * t_ls))
+    ref_ls = ls_env * vocal_wave(t_ls)
+    cand_ls = np.concatenate([np.zeros(384), ref_ls[:-384]])
+    p_ref_ls = os.path.join(vdir, "ref_ls.wav")
+    p_cnd_ls = os.path.join(vdir, "cand_ls.wav")
+    B.write_wav(p_ref_ls, np.stack([ref_ls, ref_ls], axis=1), sr)
+    B.write_wav(p_cnd_ls, np.stack([cand_ls, cand_ls], axis=1), sr)
+    o_ls = os.path.join(vdir, "out_ls")
+    r_ls = subprocess.run([PY, BENCH, "perceptual", "--ref", p_ref_ls, "--cand", p_cnd_ls, "--out", o_ls], capture_output=True, text=True)
+    assert r_ls.returncode == 0, r_ls.stdout + r_ls.stderr
+    j_ls = json.load(open(os.path.join(o_ls, "perceptual.json")))
+    assert j_ls["bench"] == "0.13.1" and j_ls["alignment"]["int_delay_samples"] == 384 and j_ls["perceptual_score"] >= 97.0, j_ls
+
+    # 2. Short 45 ms periodic vowel snippet shifted by fractional +384.35 samples (~8.0 ms)
+    t_sn = np.arange(int(0.045 * sr), dtype=np.float64) / float(sr)
+    lag_frac_s = 384.35 / float(sr)
+    sn_env = 0.55 + 0.45 * np.sin(2.0 * math.pi * 11.0 * t_sn)
+    sn_env_sh = 0.55 + 0.45 * np.sin(2.0 * math.pi * 11.0 * (t_sn - lag_frac_s))
+    ref_sn = sn_env * vocal_wave(t_sn, f0=195.0)
+    cand_sn = sn_env_sh * vocal_wave(t_sn - lag_frac_s, f0=195.0)
+    p_ref_sn = os.path.join(vdir, "ref_sn.wav")
+    p_cnd_sn = os.path.join(vdir, "cand_sn.wav")
+    B.write_wav(p_ref_sn, np.stack([ref_sn, ref_sn], axis=1), sr)
+    B.write_wav(p_cnd_sn, np.stack([cand_sn, cand_sn], axis=1), sr)
+    o_sn = os.path.join(vdir, "out_sn")
+    r_sn = subprocess.run([PY, BENCH, "perceptual", "--ref", p_ref_sn, "--cand", p_cnd_sn, "--out", o_sn], capture_output=True, text=True)
+    assert r_sn.returncode == 0, r_sn.stdout + r_sn.stderr
+    j_sn = json.load(open(os.path.join(o_sn, "perceptual.json")))
+    assert abs(j_sn["alignment"]["delay_samples"] - 384.35) < 1.5 and j_sn["perceptual_score"] >= 96.0, j_sn
+
+    # 3. Warp mode: 3-phrase vocal shifted -25 ms, +8 ms, +42 ms
+    t_wp = np.arange(int(3.0 * sr), dtype=np.float64) / float(sr)
+    p1 = smooth_env(t_wp, 0.15, 0.85, 0.03) * (0.6 + 0.4 * np.sin(2.0 * math.pi * 3.7 * t_wp)) * vocal_wave(t_wp, 175.0)
+    p2 = smooth_env(t_wp, 1.15, 1.85, 0.03) * (0.6 + 0.4 * np.sin(2.0 * math.pi * 4.3 * t_wp)) * vocal_wave(t_wp, 210.0)
+    p3 = smooth_env(t_wp, 2.15, 2.85, 0.03) * (0.6 + 0.4 * np.sin(2.0 * math.pi * 2.9 * t_wp)) * vocal_wave(t_wp, 160.0)
+    ref_wp = p1 + p2 + p3
+
+    def shift_arr(arr, ms_val):
+        sh = int(round(ms_val * sr / 1000.0))
+        if sh > 0:
+            return np.concatenate([np.zeros(sh), arr[:-sh]])
+        if sh < 0:
+            return np.concatenate([arr[-sh:], np.zeros(-sh)])
+        return arr
+
+    cand_wp = shift_arr(p1, -25.0) + shift_arr(p2, 8.0) + shift_arr(p3, 42.0)
+    env_all = smooth_env(t_wp, 0.15, 0.85, 0.03) + smooth_env(t_wp, 1.15, 1.85, 0.03) + smooth_env(t_wp, 2.15, 2.85, 0.03)
+    cand_wp_bad = cand_wp + env_all * (0.32 * np.sin(2.0 * math.pi * 3200.0 * t_wp))
+
+    p_ref_wp = os.path.join(vdir, "ref_wp.wav")
+    p_cnd_wp = os.path.join(vdir, "cand_wp.wav")
+    p_bad_wp = os.path.join(vdir, "bad_wp.wav")
+    B.write_wav(p_ref_wp, np.stack([ref_wp, ref_wp], axis=1), sr)
+    B.write_wav(p_cnd_wp, np.stack([cand_wp, cand_wp], axis=1), sr)
+    B.write_wav(p_bad_wp, np.stack([cand_wp_bad, cand_wp_bad], axis=1), sr)
+
+    o_wp = os.path.join(vdir, "out_wp")
+    r_wp = subprocess.run([PY, BENCH, "perceptual", "--mode", "warp", "--ref", p_ref_wp, "--cand", p_cnd_wp, "--out", o_wp], capture_output=True, text=True)
+    assert r_wp.returncode == 0, r_wp.stdout + r_wp.stderr
+    j_wp = json.load(open(os.path.join(o_wp, "perceptual.json")))
+    assert j_wp["mode"] == "warp" and j_wp["warp"]["lag_min_ms"] <= -20.0 and j_wp["warp"]["lag_max_ms"] >= 35.0, j_wp
+    assert j_wp["perceptual_score"] >= 92.0, j_wp
+    for fn in ("perceptual.json", "PERCEPTUAL.md", "perceptual-sheet.png"):
+        assert os.path.isfile(os.path.join(o_wp, fn)), fn
+
+    o_wp_bad = os.path.join(vdir, "out_wp_bad")
+    r_wpb = subprocess.run([PY, BENCH, "perceptual", "--mode", "warp", "--ref", p_ref_wp, "--cand", p_bad_wp, "--out", o_wp_bad], capture_output=True, text=True)
+    assert r_wpb.returncode == 0, r_wpb.stdout + r_wpb.stderr
+    j_wpb = json.load(open(os.path.join(o_wp_bad, "perceptual.json")))
+    assert j_wpb["perceptual_score"] < 80.0, j_wpb
+
+    # 4. Joins mode: clean vocal slid 8 ms (NO edits) must NOT trigger false positives
+    t_jn = np.arange(int(2.6 * sr), dtype=np.float64) / float(sr)
+    base_jn = smooth_env(t_jn, 0.10, 2.50, 0.04) * vocal_wave(t_jn, 190.0)
+    slide_jn = shift_arr(base_jn, 8.0)
+    cuts_json = os.path.join(vdir, "cuts.json")
+    json.dump({"cuts": [{"time_s": 0.40}, {"time_s": 0.95}, {"time_s": 1.50}, {"time_s": 2.05}]}, open(cuts_json, "w"))
+
+    p_ref_jn = os.path.join(vdir, "ref_jn.wav")
+    p_sld_jn = os.path.join(vdir, "slide_jn.wav")
+    B.write_wav(p_ref_jn, np.stack([base_jn, base_jn], axis=1), sr)
+    B.write_wav(p_sld_jn, np.stack([slide_jn, slide_jn], axis=1), sr)
+
+    o_sld = os.path.join(vdir, "out_jn_slide")
+    r_sld = subprocess.run([PY, BENCH, "perceptual", "--mode", "joins", "--ref", p_ref_jn, "--cand", p_sld_jn, "--cuts", cuts_json, "--out", o_sld], capture_output=True, text=True)
+    assert r_sld.returncode == 0, r_sld.stdout + r_sld.stderr
+    j_sld = json.load(open(os.path.join(o_sld, "perceptual.json")))
+    assert j_sld["joins_summary"]["audible_joins"] == 0 and j_sld["perceptual_score"] >= 97.0, j_sld
+
+    # 5. Joins mode: 4 test cuts (clean, click, crossfade phase-dip, timbre jump)
+    art_jn = base_jn.copy()
+    i_clk = int(round(0.95 * sr))
+    art_jn[i_clk:] *= -1.0
+    art_jn[i_clk] += 0.45
+    i_dip = int(round(1.50 * sr))
+    dip_half = int(round(0.010 * sr))
+    dip_w = np.linspace(-1.0, 1.0, 2 * dip_half)
+    notch_db = -14.0 * np.exp(-0.5 * (dip_w / 0.42) ** 2)
+    art_jn[i_dip - dip_half:i_dip + dip_half] *= (10.0 ** (notch_db / 20.0))
+    i_tj = int(round(2.05 * sr))
+    xf = int(round(0.004 * sr))
+    bright_wave = smooth_env(t_jn, 0.10, 2.50, 0.04) * vocal_wave(t_jn, 190.0, bright=True)
+    ramp = 0.5 * (1.0 - np.cos(math.pi * np.arange(xf) / float(xf)))
+    art_jn[i_tj:i_tj + xf] = (1.0 - ramp) * art_jn[i_tj:i_tj + xf] + ramp * bright_wave[i_tj:i_tj + xf]
+    art_jn[i_tj + xf:] = bright_wave[i_tj + xf:]
+
+    p_art_jn = os.path.join(vdir, "art_jn.wav")
+    B.write_wav(p_art_jn, np.stack([art_jn, art_jn], axis=1), sr)
+    o_art = os.path.join(vdir, "out_jn_art")
+    r_art = subprocess.run([PY, BENCH, "perceptual", "--mode", "joins", "--cand", p_art_jn, "--cuts", cuts_json, "--out", o_art], capture_output=True, text=True)
+    assert r_art.returncode == 0, r_art.stdout + r_art.stderr
+    j_art = json.load(open(os.path.join(o_art, "perceptual.json")))
+    j_clean, j_click, j_dip, j_timbre = j_art["joins"]
+    assert j_clean["status"] == "clean" and j_clean["score"] >= 95.0, j_clean
+    assert j_click["status"] == "audible" and j_click["primary_issue"] == "click" and j_click["score"] < 65.0, j_click
+    assert j_dip["status"] == "audible" and j_dip["primary_issue"] == "phase-dip" and j_dip["score"] < 65.0, j_dip
+    assert j_timbre["status"] in ("audible", "borderline") and j_timbre["score"] < 80.0, j_timbre
+    for fn in ("perceptual.json", "PERCEPTUAL.md", "perceptual-sheet.png"):
+        assert os.path.isfile(os.path.join(o_art, fn)), fn
+
+    # 6. MCP stdio calls for aim_perceptual (mode=warp & mode=joins)
+    reqs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "aim_perceptual", "arguments": {"ref": p_ref_wp, "cand": p_cnd_wp, "mode": "warp", "out": os.path.join(vdir, "mcp_warp")}}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "aim_perceptual", "arguments": {"cand": p_art_jn, "mode": "joins", "cuts": cuts_json, "out": os.path.join(vdir, "mcp_joins")}}},
+    ]
+    pr = subprocess.run([PY, BENCH, "mcp"], input="\n".join(json.dumps(x) for x in reqs) + "\n", capture_output=True, text=True, timeout=60)
+    assert pr.returncode == 0, pr.stderr
+    by_id = {m["id"]: m for m in (json.loads(ln) for ln in pr.stdout.splitlines() if ln.strip()) if "id" in m}
+    assert by_id[1]["result"]["serverInfo"]["version"] == "0.13.1", by_id[1]
+    assert by_id[2]["result"]["isError"] is False and json.loads(by_id[2]["result"]["content"][0]["text"])["data"]["perceptual_score"] >= 92.0, by_id[2]
+    assert by_id[3]["result"]["isError"] is False and json.loads(by_id[3]["result"]["content"][0]["text"])["data"]["joins_summary"]["audible_joins"] >= 2, by_id[3]
+    print("PASS: v0.13.1 perceptual (VERSION parity, leading-silence/8ms slide, warp tracking, joins click/dip/timbre vs clean slide, MCP)")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_doctor_builtins(td)
@@ -1015,6 +1186,7 @@ def main():
         test_aliasing_check_and_gate(td)
         test_ab_player_standard(td)
         test_mcp_and_perceptual(td)
+        test_perceptual_warp_and_joins(td)
     print("ALL PASS")
 
 

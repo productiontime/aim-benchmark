@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIM Benchmark 0.13.0 — Zero-Dependency Stdio MCP Server.
+"""AIM Benchmark 0.13.1 — Zero-Dependency Stdio MCP Server.
 
 Exposes AIM Benchmark's audio, perceptual, anti-aliasing, A/B player, study, gate, and UI
 audits as typed Model Context Protocol (MCP) tools over stdio for Antigravity, Claude Code,
@@ -16,7 +16,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BENCH = os.path.join(HERE, "bench.py")
-VERSION = "0.13.0"
+VERSION = "0.13.1"
 
 TOOLS = [
     {
@@ -53,17 +53,20 @@ TOOLS = [
     },
     {
         "name": "aim_perceptual",
-        "description": "Native 24-Bark-band perceptual audibility & simultaneous masking comparison (auto time/gain alignment, NMR dB, LSD, modulation delta, score 0-100, ODG estimate, phase-only null alert).",
+        "description": "Native 24-Bark-band perceptual audibility audit with 3 modes: 'fixed' (loudest active-window NCC + sinc sub-sample alignment), 'warp' (time-varying vocal alignment tracking), and 'joins' (time-shift-invariant click, crossfade phase-dip, and timbre-jump detector at cut points).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "ref": {"type": "string", "description": "Reference WAV path"},
+                "ref": {"type": "string", "description": "Reference WAV path (required for fixed and warp modes; optional lag telemetry for joins mode)"},
                 "cand": {"type": "string", "description": "Candidate WAV path"},
                 "out": {"type": "string"},
+                "mode": {"type": "string", "enum": ["fixed", "warp", "joins"], "default": "fixed"},
+                "cuts": {"type": "string", "description": "Path to JSON/CSV/TXT cut list or comma-separated seconds (required for joins mode)"},
+                "max_lag_ms": {"type": "number", "default": 150.0, "description": "Max alignment lag search in ms (default: 250 fixed, 150 warp)"},
                 "align": {"type": "boolean", "default": True},
                 "max_seconds": {"type": "number", "default": 30.0},
             },
-            "required": ["ref", "cand"],
+            "required": ["cand"],
         },
     },
     {
@@ -247,8 +250,19 @@ def _call_tool(name, args):
 
     if name == "aim_perceptual":
         out = _default_out("perceptual", args.get("out"))
-        cmd = ["perceptual", "--ref", args["ref"], "--cand", args["cand"], "--out", out, "--max-seconds", str(args.get("max_seconds", 30.0))]
-        if not args.get("align", True):
+        mode = args.get("mode", "fixed")
+        if mode != "joins" and not args.get("ref"):
+            raise ValueError(f"ref is required for mode '{mode}'")
+        if mode == "joins" and not args.get("cuts"):
+            raise ValueError("cuts is required for mode 'joins'")
+        cmd = ["perceptual", "--cand", args["cand"], "--mode", mode, "--out", out, "--max-seconds", str(args.get("max_seconds", 30.0))]
+        if args.get("ref"):
+            cmd += ["--ref", args["ref"]]
+        if args.get("cuts"):
+            cmd += ["--cuts", args["cuts"]]
+        if args.get("max_lag_ms") is not None:
+            cmd += ["--max-lag-ms", str(args["max_lag_ms"])]
+        if mode == "fixed" and not args.get("align", True):
             cmd.append("--no-align")
         return _run_bench(cmd, os.path.join(out, "perceptual.json"))
 
