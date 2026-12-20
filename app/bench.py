@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIM Benchmark 0.13.1 - a scriptable, PluginDoctor-style test suite for agents (no GUI).
+"""AIM Benchmark 0.13.2 - a scriptable, PluginDoctor-style test suite for agents (no GUI).
 
 Runs the same tests on a REFERENCE and a CANDIDATE (each one a plug-in, outboard hardware through BusCapture, a command,
 a folder of earlier renders, or a built-in test device) and writes one JSON file, PNG overlay plots, report.html and a short summary.
@@ -15,7 +15,7 @@ Nothing is hidden behind one music null: every number is compared and every gap 
   bench.py eq-filter-behavior [--source <src>] [--bundle <vst3>] --out <dir>     (0.11.0: Low/High Cut Q-bend & slope check)
   bench.py ui-brand-hygiene [--source <src>] [--pictures <glob>] --out <dir>     (0.11.0: brand leak & icon approval check)
   bench.py ui-spectrum [--source <src>] [--pictures <glob>] --out <dir>          (0.11.0: smooth Pro-Q 3 spectrum check)
-  bench.py ui-waveform [--source <src>] [--pictures <glob>] --out <dir>          (0.11.0: crisp kick waveform & scope check)
+  bench.py ui-waveform [--source <src>] [--pictures <glob>] --out <dir>          (0.11.0/0.13.2: crisp kick waveform & smooth scrolling scope check)
   bench.py ui-presets-standard [--source <src>] --out <dir>                       (0.11.0/0.12.0: MBS preset bar + Save UX + section presets)
   bench.py ui-chrome-standard [--source <src>] --out <dir>                        (0.11.0: gear, version, hover help, 50% GUI size check)
   bench.py ui-value-formatting [--source <src>] [--pictures <glob>] [--bundle <vst3>] --out <dir>  (0.12.1: 3-digit + unit + +dB + LUFS formatting)
@@ -63,7 +63,7 @@ sys.path.insert(0, HERE)
 import plots as P
 import blocks as K
 
-VERSION = "0.13.1"
+VERSION = "0.13.2"
 BENCHHOST = os.path.join(HERE, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
 BUSCAPTURE = os.path.join(HERE, "bin", "BusCapture")
 HW_DEVICE = "Universal Audio Thunderbolt"

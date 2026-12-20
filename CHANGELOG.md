@@ -2,6 +2,17 @@
 
 All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
 
+## [v0.13.2] — 2026-12-19
+
+### Added
+- **Time-Domain Scrolling Scope Audit (`app/look/ui_standards.py`, wired into `ui-spectrum` & `ui-waveform`)**
+  - Closes the blind spot where non-FFT scrolling level/GR/bass-control oscilloscopes (e.g. `LOW-END OSCILLOSCOPE` / `ScopeView`) slipped past FFT-only `ui-spectrum` audits.
+  - Flags **`scope-subbass-aliasing`** (`<= 15 ms` raw peak sampling hop without a `>= 25 ms` peak-held or smoothed envelope, which aliases `35–45 Hz` sub-bass half-cycles into choppy spikes), **`jagged-scope-curve`** (unsmoothed `lineTo()` loops lacking cubic/Catmull-Rom/quadratic curves), and **`blocky-scope-bars`** (stacked vertical `addRectangle()`/`fillRect()` bars instead of smooth filled ribbon paths).
+  - Adds **`blocky-scope-screenshot`** detection to `ui-waveform --pictures` (`max_chroma=140` so colored gold/coral stacked bars are caught alongside grey cliffs).
+- **Universal `ui-waveform` Gate Coverage (`app/gate/gate.py`)**
+  - Moves `ui-waveform` into the unconditional base requirements of `aim-bench gate new` across all profiles (`general`, `eq`, and `compressor`).
+  - Bumps `VERSION` to `0.13.2` across `app/bench.py`, `app/mcp_server.py`, and `app/perceptual.py`.
+
 ## [v0.13.1] — 2026-12-18
 
 ### Fixed & Added

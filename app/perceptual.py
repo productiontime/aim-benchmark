@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIM Benchmark 0.13.1 — Native 24-Bark-Band Perceptual, Warp & Edit-Join Audit.
+"""AIM Benchmark 0.13.2 — Native 24-Bark-Band Perceptual, Warp & Edit-Join Audit.
 
 Pure Python + NumPy + Pillow psychoacoustic comparison (zero external GPL or pip deps):
 - Mode `fixed`: loudest active-window NCC alignment (+/-250 ms), 16-tap windowed-sinc
@@ -19,7 +19,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "0.13.1"
+VERSION = "0.13.2"
 
 # 24 Zwicker critical band edges (Hz)
 BARK_EDGES = [

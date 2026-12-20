@@ -1007,8 +1007,8 @@ def test_perceptual_warp_and_joins(td):
     import bench as B
     import mcp_server as MS
 
-    assert B.VERSION == "0.13.1", B.VERSION
-    assert MS.VERSION == "0.13.1", MS.VERSION
+    assert B.VERSION == "0.13.2", B.VERSION
+    assert MS.VERSION == "0.13.2", MS.VERSION
 
     vdir = os.path.join(td, "pcp_0131")
     os.makedirs(vdir, exist_ok=True)
@@ -1045,7 +1045,7 @@ def test_perceptual_warp_and_joins(td):
     r_ls = subprocess.run([PY, BENCH, "perceptual", "--ref", p_ref_ls, "--cand", p_cnd_ls, "--out", o_ls], capture_output=True, text=True)
     assert r_ls.returncode == 0, r_ls.stdout + r_ls.stderr
     j_ls = json.load(open(os.path.join(o_ls, "perceptual.json")))
-    assert j_ls["bench"] == "0.13.1" and j_ls["alignment"]["int_delay_samples"] == 384 and j_ls["perceptual_score"] >= 97.0, j_ls
+    assert j_ls["bench"] == "0.13.2" and j_ls["alignment"]["int_delay_samples"] == 384 and j_ls["perceptual_score"] >= 97.0, j_ls
 
     # 2. Short 45 ms periodic vowel snippet shifted by fractional +384.35 samples (~8.0 ms)
     t_sn = np.arange(int(0.045 * sr), dtype=np.float64) / float(sr)
@@ -1164,10 +1164,153 @@ def test_perceptual_warp_and_joins(td):
     pr = subprocess.run([PY, BENCH, "mcp"], input="\n".join(json.dumps(x) for x in reqs) + "\n", capture_output=True, text=True, timeout=60)
     assert pr.returncode == 0, pr.stderr
     by_id = {m["id"]: m for m in (json.loads(ln) for ln in pr.stdout.splitlines() if ln.strip()) if "id" in m}
-    assert by_id[1]["result"]["serverInfo"]["version"] == "0.13.1", by_id[1]
+    assert by_id[1]["result"]["serverInfo"]["version"] == "0.13.2", by_id[1]
     assert by_id[2]["result"]["isError"] is False and json.loads(by_id[2]["result"]["content"][0]["text"])["data"]["perceptual_score"] >= 92.0, by_id[2]
     assert by_id[3]["result"]["isError"] is False and json.loads(by_id[3]["result"]["content"][0]["text"])["data"]["joins_summary"]["audible_joins"] >= 2, by_id[3]
     print("PASS: v0.13.1 perceptual (VERSION parity, leading-silence/8ms slide, warp tracking, joins click/dip/timbre vs clean slide, MCP)")
+
+
+def test_scrolling_scope_and_bass_control_audit(td):
+    """v0.13.2: catch Bass Control scrolling scope bugs in BOTH ui-waveform & ui-spectrum; pass smooth Ozone-style scope; gate new."""
+    from PIL import Image, ImageDraw
+    sc_dir = os.path.join(td, "scroll_scope")
+    os.makedirs(sc_dir, exist_ok=True)
+
+    # 1. Bad Bass Control scrolling scope (zero FFT code!)
+    bad_src = os.path.join(sc_dir, "bad_src")
+    _write_file(
+        os.path.join(bad_src, "BassControl.h"),
+        """
+        struct BassControl {
+            int scopeHop = 0;
+            float prePeak = 0.0f, postPeak = 0.0f;
+            void prepare(double sr) { scopeHop = (int) (0.010 * sr); }
+            void pushTel(float pre, float post) {
+                prePeak = std::max(prePeak, std::abs(pre));
+                postPeak = std::max(postPeak, std::abs(post));
+                if (++count >= scopeHop) {
+                    scopeRing[wp] = prePeak;
+                    prePeak = 0.0f; postPeak = 0.0f; count = 0;
+                }
+            }
+            int count = 0, wp = 0;
+            float scopeRing[256] {};
+        };
+        """,
+    )
+    _write_file(
+        os.path.join(bad_src, "BassControlRailPage.h"),
+        """
+        // LOW-END OSCILLOSCOPE · BELOW 125 Hz
+        struct ScopeView : juce::Component {
+            void paint(juce::Graphics& g) override {
+                juce::Path prePath, sustainBars, grBars;
+                for (int i = 0; i < 250; ++i) {
+                    float x = (float) i * 2.0f;
+                    prePath.lineTo(x, yFor(preDb[i]));
+                }
+                for (int i = 0; i < 250; ++i) {
+                    float x = (float) i * 2.0f;
+                    sustainBars.addRectangle(x, yFor(postDb[i]), 2.0f, yFor(preDb[i]) - yFor(postDb[i]));
+                    grBars.addRectangle(x, yFor(preDb[i]), 2.0f, 12.0f);
+                }
+                g.strokePath(prePath, juce::PathStrokeType(1.5f));
+                g.fillPath(sustainBars);
+                g.fillPath(grBars);
+            }
+            float preDb[250] {}, postDb[250] {};
+        };
+        """,
+    )
+    expected = {"scope-subbass-aliasing", "jagged-scope-curve", "blocky-scope-bars"}
+    for chk in ("ui-waveform", "ui-spectrum"):
+        out_b = os.path.join(sc_dir, f"bad_{chk}")
+        rb = subprocess.run([PY, BENCH, chk, "--source", bad_src, "--out", out_b], capture_output=True, text=True)
+        jb = json.load(open(os.path.join(out_b, f"{chk}.json")))
+        kinds = {i["kind"] for i in jb["issues"]}
+        assert rb.returncode == 1 and expected.issubset(kinds), (chk, rb.returncode, kinds)
+
+    # 2. Good Ozone-12-style smooth scrolling scope (10 ms display hop fed by >=25 ms peak-held / exp-smoothed envelope)
+    good_src = os.path.join(sc_dir, "good_src")
+    _write_file(
+        os.path.join(good_src, "BassControl.h"),
+        """
+        struct BassControl {
+            int scopeHop = 0, holdSamples = 0;
+            float smoothEnv = 0.0f, relCoeff = 0.99f;
+            void prepare(double sr) {
+                scopeHop = (int) (0.010 * sr);
+                holdSamples = (int) (0.030 * sr);
+                relCoeff = std::exp(-1.0f / (float) (0.080 * sr));
+            }
+            void pushTel(float pre) {
+                float a = std::abs(pre);
+                smoothEnv = a > smoothEnv ? a : a + relCoeff * (smoothEnv - a);
+                if (++count >= scopeHop) { scopeRing[wp++] = smoothEnv; count = 0; }
+            }
+            int count = 0, wp = 0;
+            float scopeRing[256] {};
+        };
+        """,
+    )
+    _write_file(
+        os.path.join(good_src, "BassControlRailPage.h"),
+        """
+        // LOW-END OSCILLOSCOPE · BELOW 125 Hz
+        struct ScopeView : juce::Component {
+            void paint(juce::Graphics& g) override {
+                juce::Path prePath, sustainRibbon;
+                for (int i = 1; i < 250; ++i) {
+                    float cx = (float) i * 2.0f;
+                    prePath.cubicTo(cx - 1.0f, yFor(preDb[i - 1]), cx - 0.5f, yFor(preDb[i]), cx, yFor(preDb[i]));
+                }
+                for (int i = 1; i < 250; ++i) {
+                    float cx = (float) i * 2.0f;
+                    sustainRibbon.quadraticTo(cx - 1.0f, yFor(postDb[i - 1]), cx, yFor(postDb[i]));
+                }
+                g.strokePath(prePath, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.fillPath(sustainRibbon);
+            }
+            float preDb[250] {}, postDb[250] {};
+        };
+        """,
+    )
+    for chk in ("ui-waveform", "ui-spectrum"):
+        out_g = os.path.join(sc_dir, f"good_{chk}")
+        rg = subprocess.run([PY, BENCH, chk, "--source", good_src, "--out", out_g], capture_output=True, text=True)
+        assert rg.returncode == 0, (chk, rg.stdout, rg.stderr)
+
+    # 3. Screenshot test on ui-waveform --pictures
+    blocky_p = os.path.join(sc_dir, "blocky_scope.png")
+    im_b = Image.new("RGB", (600, 360), (14, 16, 22))
+    db = ImageDraw.Draw(im_b)
+    db.rectangle([140, 120, 210, 320], fill=(45, 42, 32))
+    db.line([(140, 120), (210, 120)], fill=(195, 165, 90), width=1)
+    db.rectangle([300, 170, 380, 320], fill=(46, 32, 34))
+    db.line([(300, 170), (380, 170)], fill=(210, 110, 100), width=1)
+    im_b.save(blocky_p)
+    r_bp = subprocess.run([PY, BENCH, "ui-waveform", "--pictures", blocky_p, "--out", os.path.join(sc_dir, "bp_out")], capture_output=True, text=True)
+    j_bp = json.load(open(os.path.join(sc_dir, "bp_out", "ui-waveform.json")))
+    assert r_bp.returncode == 1 and any(i["kind"] == "blocky-scope-screenshot" for i in j_bp["issues"]), j_bp
+
+    import math
+    smooth_p = os.path.join(sc_dir, "smooth_scope.png")
+    im_s = Image.new("RGB", (600, 360), (14, 16, 22))
+    ds = ImageDraw.Draw(im_s)
+    pts = [(x, float(320 - 160 * math.exp(-0.5 * ((x - 210) / 28.0) ** 2) - 100 * math.exp(-0.5 * ((x - 390) / 34.0) ** 2))) for x in range(40, 560, 2)]
+    ds.polygon([(pts[0][0], 320)] + pts + [(pts[-1][0], 320)], fill=(35, 38, 46))
+    ds.line(pts, fill=(185, 195, 210), width=2)
+    im_s.save(smooth_p)
+    r_sp = subprocess.run([PY, BENCH, "ui-waveform", "--pictures", smooth_p, "--out", os.path.join(sc_dir, "sp_out")], capture_output=True, text=True)
+    assert r_sp.returncode == 0, r_sp.stdout
+
+    # 4. gate new includes BOTH ui-spectrum and ui-waveform across ALL profiles
+    for prof in ("general", "eq", "compressor"):
+        rq = os.path.join(sc_dir, f"REQ_{prof}.json")
+        subprocess.run([PY, BENCH, "gate", "new", "--product", "TestScope", "--profile", prof, "--out", rq], check=True, capture_output=True)
+        rkinds = {x.get("kind") for x in json.load(open(rq))["requirements"]}
+        assert "ui-spectrum" in rkinds and "ui-waveform" in rkinds, (prof, rkinds)
+    print("PASS: v0.13.2 scrolling scope audit (Bass Control aliasing/jagged/blocky caught in ui-waveform & ui-spectrum; smooth scope & all gate profiles pass)")
 
 
 def main():
@@ -1187,6 +1330,7 @@ def main():
         test_ab_player_standard(td)
         test_mcp_and_perceptual(td)
         test_perceptual_warp_and_joins(td)
+        test_scrolling_scope_and_bass_control_audit(td)
     print("ALL PASS")
 
 

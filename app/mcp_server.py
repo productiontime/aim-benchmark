@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIM Benchmark 0.13.1 — Zero-Dependency Stdio MCP Server.
+"""AIM Benchmark 0.13.2 — Zero-Dependency Stdio MCP Server.
 
 Exposes AIM Benchmark's audio, perceptual, anti-aliasing, A/B player, study, gate, and UI
 audits as typed Model Context Protocol (MCP) tools over stdio for Antigravity, Claude Code,
@@ -16,7 +16,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BENCH = os.path.join(HERE, "bench.py")
-VERSION = "0.13.1"
+VERSION = "0.13.2"
 
 TOOLS = [
     {
@@ -166,7 +166,7 @@ TOOLS = [
     },
     {
         "name": "aim_ui_audit",
-        "description": "Run any AIM Benchmark UI/EQ/reference-parity check (ui-resize, ui-popups, eq-filter-behavior, ui-brand-hygiene, ui-spectrum, ui-waveform, ui-presets-standard, ui-chrome-standard, ui-value-formatting, ui-section-consistency, ui-text-alignment, ui-control-readouts, ref-parity).",
+        "description": "Run any AIM Benchmark UI/EQ/reference-parity check (ui-resize, ui-popups, eq-filter-behavior, ui-brand-hygiene, ui-spectrum, ui-waveform [incl. scrolling scope audit], ui-presets-standard, ui-chrome-standard, ui-value-formatting, ui-section-consistency, ui-text-alignment, ui-control-readouts, ref-parity).",
         "inputSchema": {
             "type": "object",
             "properties": {

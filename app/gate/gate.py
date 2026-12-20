@@ -54,7 +54,7 @@ Kinds:
                 non-typographic graphic icons/marks as NEEDS_APPROVAL [ask Dane] unless listed in "accepted_icons".
   ui-spectrum      (0.11.0) reject boxy stair-step FFT analyzers (order < 12, integer bin rounding, unsmoothed lineTo)
                 and verify Pro-Q 3-smooth curve quality.
-  ui-waveform      (0.11.0) reject coarse waveform ring buffers (< 1024 pts) and uncurved strokes; reference
+  ui-waveform      (0.11.0/0.13.2) reject coarse waveform ring buffers (< 1024 pts), uncurved strokes, and scrolling scope regressions (scope-subbass-aliasing, jagged-scope-curve, blocky-scope-bars)
                 stimulus = 0.11.0/signals/ref-kick-lonlioni-04.wav & visual-refs/waveform-good-kick04-*.png.
   ui-presets-standard  (0.11.0 / 0.12.0) Master Bus Sauce preset bar & Preset Save UX standard (Factory/User tiers,
                 in-window NameBox Save Preset dialog on every Save with Folder picker + Replace guard,
@@ -816,11 +816,10 @@ def new(a):
         {"id": "ui-section-consistency", "asks": ["section consistency", "move standard", "reuse existing pattern"], "what": "New sections reuse the plugin's existing canonical UI standard (MOVE triggers/rates/steps across RANDOM/PATTERN/HUMAN/PUSH) unless Dane approves a deviation", "kind": "ui-section-consistency", "accepted_deviations": []},
         {"id": "ui-control-readouts", "asks": ["knob readout", "hover value", "live numbers", "control readout"], "what": "Every knob, fader, and dual-thumb slider shows a live moving numeric value (always visible or hover/drag bubble like 20ms/-3%/20Hz)", "kind": "ui-control-readouts", "accepted_numberless_controls": []},
         {"id": "ui-spectrum", "asks": ["smooth spectrum", "no skyscraper blocks", "option a gaussian"], "what": "Spectrum analyzer avoids unweighted boxcar skyscrapers / boxy sub-bass stair-steps (FFT >= 4096, Option A Gaussian log weighting sigma=0.085 oct, smooth curve)", "kind": "ui-spectrum"},
+        {"id": "ui-waveform", "asks": ["clean waveform", "kick scope", "scrolling scope", "bass control scope", "no blocky bars"], "what": "Waveform & scrolling oscilloscope displays avoid sub-bass sampling aliasing (>=25 ms smoothed/peak-held envelope), jagged lineTo segments, and blocky addRectangle bars; kick scopes use high-res ring buffers and curved/peak-envelope rendering tested on ref-kick-lonlioni-04.wav", "kind": "ui-waveform"},
     ]
     if prof in ("compressor", "eq"):
         reqs.append({"id": "eq-filter-behavior", "asks": ["low cut high cut"], "what": "Low Cut / High Cut bands bend via Q resonance on vertical drag and support slopes", "kind": "eq-filter-behavior", "require_eq": prof == "eq"})
-    if prof == "compressor":
-        reqs.append({"id": "ui-waveform", "asks": ["clean waveform", "kick scope"], "what": "Waveform displays use high-res ring buffers and curved/peak-envelope rendering tested on ref-kick-lonlioni-04.wav", "kind": "ui-waveform"})
     if lay:
         reqs.append({"id": "layout-geometry", "asks": ["layout geometry"], "what": "Zero clipping, overlaps, or resize breaks in UI layout", "kind": "layout-geometry", "layout": lay})
     if pics:

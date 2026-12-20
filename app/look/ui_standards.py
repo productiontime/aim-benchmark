@@ -1157,7 +1157,7 @@ REF_KICK_WAV = os.path.join(AIM_VER_DIR, "signals", "ref-kick-lonlioni-04.wav")
 REF_KICK_LOOP_WAV = os.path.join(AIM_VER_DIR, "signals", "ref-kick-lonlioni-04-120bpm.wav")
 
 
-def _detect_skyscraper_blocks(png_path):
+def _detect_skyscraper_blocks(png_path, max_chroma=42):
     """Detect faint or tinted flat-top boxcar skyscrapers with sheer vertical flanks against dark spectrum canvas."""
     try:
         import numpy as np
@@ -1181,7 +1181,7 @@ def _detect_skyscraper_blocks(png_path):
         top_l = luma[6:-8, :]
         abv_l = luma[1:-13, :]
         ins_l = luma[12:-2, :]
-        roof[6:-8, :] = (abv_l <= 34) & (chroma[6:-8, :] <= 42) & ((top_l - abv_l) >= 8) & ((top_l - ins_l) >= 5)
+        roof[6:-8, :] = (abv_l <= 34) & (chroma[6:-8, :] <= max_chroma) & ((top_l - abv_l) >= 8) & ((top_l - ins_l) >= 5)
 
     for y in range(max(20, y_lo), min(H - 28, y_hi)):
         row = roof[y - 2] | roof[y - 1] | roof[y] | roof[y + 1]
@@ -1252,6 +1252,148 @@ def _detect_boxy_spectrum_stairsteps(png_path):
         if bkt not in plateaus or hit[2] > plateaus[bkt][2]:
             plateaus[bkt] = hit
     return sorted(plateaus.values())
+
+
+def _audit_scrolling_scopes(files):
+    """Audit time-domain scrolling level/GR/bass-control scopes (e.g. BassControl.h / ScopeView).
+
+    Catches three Ozone-12-style scope regressions that FFT-only checks miss:
+    1) scope-subbass-aliasing: <= 15 ms raw unsmoothed peak hops alias 35-45 Hz half-cycles (11-14 ms)
+    2) jagged-scope-curve: straight lineTo() loops with no cubic/Catmull-Rom/quadratic smoothing
+    3) blocky-scope-bars: stacked vertical addRectangle()/fillRect() bars instead of filled ribbon paths
+    """
+    scope_files = []
+    issues = []
+
+    hop_mul_re = re.compile(
+        r"\b(?:scopeHop|telHop|histHop|envHop|hopSamples|scopeInterval|binSamples|pushHop)\s*=\s*[^;\n]*?"
+        r"(?:\b(0?\.\d+)f?\s*\*\s*(?:sr|sampleRate|fs)\b|\b(?:sr|sampleRate|fs)\s*\*\s*(0?\.\d+)f?)",
+        re.I,
+    )
+    hop_div_re = re.compile(
+        r"\b(?:scopeHop|telHop|histHop|envHop|hopSamples|scopeInterval|binSamples|pushHop)\s*=\s*[^;\n]*?"
+        r"\b(?:sr|sampleRate|fs)\s*/\s*(\d+(?:\.\d+)?)f?\b",
+        re.I,
+    )
+    hop_ms_re = re.compile(r"\b(?:scopeHopMs|hopMs|binMs|telMs)\s*=\s*(\d+(?:\.\d+)?)f?\b", re.I)
+
+    for rel, _, _, code_lines, stripped in files:
+        is_scope_feed = bool(re.search(
+            r"\b(scopeHop|telHop|histHop|envHop|scopeInterval|pushTel|scopeRing|scopeBuf|scopeHist|grHistory|levelHistory|lowScope|bassScope|preScope|postScope)\b",
+            stripped,
+            re.I,
+        ))
+        is_scope_ui = bool(
+            re.search(
+                r"\b(ScopeView|BassScope|LevelScope|GrScope|EnvScope|LowEndScope|ScrollingScope|scopeRing|scopeHist|grHistory|levelHistory|preDb|postDb|sustainPath|grPath)\b|LOW-END\s+OSCILLOSCOPE",
+                stripped,
+                re.I,
+            )
+            and re.search(r"(paint\s*\(|juce::Path|\bPath\b|lineTo\s*\(|addRectangle\s*\(|fillRect\s*\()", stripped)
+        )
+        if not (is_scope_feed or is_scope_ui):
+            continue
+        scope_files.append(rel)
+
+        # 1) Sub-bass sampling aliasing (<= 15 ms raw peak hop without smoothed/peak-held envelope)
+        if is_scope_feed:
+            short_hop_ms = None
+            short_hop_ln = 1
+            for m in hop_mul_re.finditer(stripped):
+                val = float(m.group(1) or m.group(2))
+                if 0.0 < val <= 0.015:
+                    short_hop_ms = val * 1000.0
+                    short_hop_ln = stripped[:m.start()].count("\n") + 1
+                    break
+            if short_hop_ms is None:
+                for m in hop_div_re.finditer(stripped):
+                    denom = float(m.group(1))
+                    if denom > 0 and (1000.0 / denom) <= 15.0:
+                        short_hop_ms = 1000.0 / denom
+                        short_hop_ln = stripped[:m.start()].count("\n") + 1
+                        break
+            if short_hop_ms is None:
+                for m in hop_ms_re.finditer(stripped):
+                    val = float(m.group(1))
+                    if 0.0 < val <= 15.0:
+                        short_hop_ms = val
+                        short_hop_ln = stripped[:m.start()].count("\n") + 1
+                        break
+            if short_hop_ms is not None:
+                has_raw_peak = bool(re.search(r"(std::max|fmax|std::abs|fabs)", stripped) and re.search(r"=\s*0(?:\.0)?f?\s*;", stripped))
+                has_smooth_env = bool(re.search(
+                    r"(std::exp\s*\(|expf\s*\(|peakHold|holdSamples|holdMs|holdTime|smoothEnv|envRelease|envDecay|ballistic|onePole|rmsRing|rmsBuf|slidingMax|peakEnv)",
+                    stripped,
+                    re.I,
+                ))
+                if has_raw_peak and not has_smooth_env:
+                    issues.append({
+                        "kind": "scope-subbass-aliasing",
+                        "severity": "error",
+                        "file": rel,
+                        "line": short_hop_ln,
+                        "msg": (
+                            f"{rel}:{short_hop_ln}: Scrolling scope samples raw peak bins every {short_hop_ms:.1f} ms (<= 15 ms) "
+                            "without a smoothed or peak-held envelope. A 35-45 Hz sub-bass half-cycle takes 11-14 ms, so steady bass "
+                            "aliases into choppy valleys and spikes. Feed the scope from a >= 25 ms peak-held or exponential-smoothed envelope."
+                        ),
+                    })
+
+        # 2) Jagged straight lineTo() curves on scrolling scope history
+        if is_scope_ui:
+            flagged_jagged = False
+            for ln, line in enumerate(code_lines, 1):
+                if re.search(r"\bfor\s*\(", line):
+                    blk = "\n".join(code_lines[max(0, ln - 1):min(len(code_lines), ln + 25)])
+                    if re.search(r"\.\s*lineTo\s*\(", blk) and not re.search(
+                        r"(cubicTo|quadraticTo|catmull|createPathWithRoundedCorners|smoothCurve|addSmoothCurve)",
+                        blk,
+                        re.I,
+                    ):
+                        issues.append({
+                            "kind": "jagged-scope-curve",
+                            "severity": "error",
+                            "file": rel,
+                            "line": ln,
+                            "msg": (
+                                f"{rel}:{ln}: Scrolling scope path connects history points with hard straight `lineTo()` segments "
+                                "and no cubic/Catmull-Rom/quadratic smoothing — produces jagged sawtooth traces instead of a smooth Ozone-style ribbon."
+                            ),
+                        })
+                        flagged_jagged = True
+                        break
+            if flagged_jagged:
+                pass
+
+            # 3) Blocky stacked vertical addRectangle()/fillRect() bars instead of filled ribbon paths
+            for ln, line in enumerate(code_lines, 1):
+                if re.search(r"\bfor\s*\(", line):
+                    blk = "\n".join(code_lines[max(0, ln - 1):min(len(code_lines), ln + 25)])
+                    m_rect = re.search(r"\b(?:addRectangle|fillRect)\s*\(([^;\n]+)\)", blk)
+                    if not m_rect:
+                        continue
+                    is_grid_or_tick = bool(re.search(r"\b(grid|tick|dbLine|axis|dbMark|drawText|led)\b", blk, re.I))
+                    is_overlay_data = bool(re.search(r"\b(sustain|peak|gr|gain|lift|env|pre|post|scope|bin|hist)\b", blk, re.I))
+                    if is_grid_or_tick and not is_overlay_data:
+                        continue
+                    # Skip thin 1-2px axis/grid lines
+                    rect_args = m_rect.group(1)
+                    if re.search(r",\s*(?:1(?:\.0+)?|2(?:\.0+)?)\s*f?\s*$", rect_args.strip()):
+                        continue
+                    issues.append({
+                        "kind": "blocky-scope-bars",
+                        "severity": "error",
+                        "file": rel,
+                        "line": ln,
+                        "msg": (
+                            f"{rel}:{ln}: Scrolling scope draws stacked vertical `addRectangle()`/`fillRect()` bars per bin. "
+                            "Replace blocky bars with smooth filled continuous ribbon `Path`s between the pre and post curves "
+                            "(e.g. for Sustain lift and Peak GR)."
+                        ),
+                    })
+                    break
+
+    return scope_files, issues
 
 
 def audit_ui_spectrum(out_dir, source_dir=None, pictures=None, accepted=None):
@@ -1388,15 +1530,21 @@ def audit_ui_spectrum(out_dir, source_dir=None, pictures=None, accepted=None):
                 ),
             })
 
+    scroll_files, scroll_issues = _audit_scrolling_scopes(files)
+    issues.extend(scroll_issues)
+
     kept, suppressed = _apply_accepted(issues, accepted)
     errs = [i for i in kept if i["severity"] == "error"]
     warns = [i for i in kept if i["severity"] == "warn"]
     clean = len(errs) == 0
     note = f"{len(spec_ui_files)} spectrum UI file(s), {len(fft_cfg_files)} FFT file(s), {len(pics)} picture(s)"
+    if scroll_files:
+        note += f", {len(scroll_files)} scrolling scope file(s)"
     res = {
         "check": "ui-spectrum",
         "files_scanned": len(files),
         "pictures_scanned": len(pics),
+        "scrolling_scope_files": scroll_files,
         "errors": len(errs),
         "warnings": len(warns),
         "suppressed": len(suppressed),
@@ -1494,15 +1642,44 @@ def audit_ui_waveform(out_dir, source_dir=None, pictures=None, mode="auto", acce
                     "msg": f"{rel}: Oscilloscope lacks trigger / sync mode (`Sync`, `MIDI`, `Audio`) so transients cannot lock stably in view.",
                 })
 
+    scroll_files, scroll_issues = _audit_scrolling_scopes(files)
+    for sf in scroll_files:
+        if sf not in wave_files:
+            wave_files.append(sf)
+    issues.extend(scroll_issues)
+
+    pics = _expand_pictures(pictures)
+    for p in pics:
+        sky_hits = _detect_skyscraper_blocks(p, max_chroma=140)
+        if sky_hits:
+            top_hit = sky_hits[0]
+            issues.append({
+                "kind": "blocky-scope-screenshot",
+                "severity": "error",
+                "file": os.path.basename(p),
+                "line": 0,
+                "msg": (
+                    f"{os.path.basename(p)}: Blocky stacked bars or flat-top stair-step plateaus detected in scope screenshot "
+                    f"({len(sky_hits)} block(s), top y={top_hit[0]} w={top_hit[2]}px). Smooth the envelope (>= 25 ms peak-hold/smoothing) "
+                    "and draw cubic/filled ribbon paths."
+                ),
+            })
+
     kept, suppressed = _apply_accepted(issues, accepted)
     errs = [i for i in kept if i["severity"] == "error"]
     warns = [i for i in kept if i["severity"] == "warn"]
     clean = len(errs) == 0
     note = f"{len(wave_files)} waveform file(s) ({len(osc_files)} oscilloscope)"
+    if scroll_files:
+        note += f", {len(scroll_files)} scrolling scope file(s)"
+    if pics:
+        note += f", {len(pics)} picture(s)"
     res = {
         "check": "ui-waveform",
         "files_scanned": len(files),
+        "pictures_scanned": len(pics),
         "waveform_files": wave_files,
+        "scrolling_scope_files": scroll_files,
         "errors": len(errs),
         "warnings": len(warns),
         "suppressed": len(suppressed),

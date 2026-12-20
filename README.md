@@ -1,6 +1,6 @@
 # AIM Benchmark
 
-AIM Benchmark (`v0.13.1`) is an audio plug-in QA toolkit for developers and AI-assisted build workflows. It runs repeatable audio and interface checks and writes reports that people, build scripts, and coding agents can review. See [CHANGELOG.md](CHANGELOG.md) and [Releases](../../releases) for version history and fixes.
+AIM Benchmark (`v0.13.2`) is an audio plug-in QA toolkit for developers and AI-assisted build workflows. It runs repeatable audio and interface checks and writes reports that people, build scripts, and coding agents can review. See [CHANGELOG.md](CHANGELOG.md) and [Releases](../../releases) for version history and fixes.
 
 - **Audio baseline (`doctor`)** checks opening gain, frequency response, harmonics, noise, and DC offset.
 - **Zero-dependency MCP server (`aim-bench mcp`)** exposes 10 typed stdio JSON-RPC tools (`aim_doctor`, `aim_aliasing`, `aim_perceptual`, `aim_ab_player`, `aim_run`, `aim_study`, `aim_gate_new`, `aim_gate_run`, `aim_gate_verify`, `aim_ui_audit`) for Claude Code, Codex, Antigravity, and local agents.
@@ -9,7 +9,7 @@ AIM Benchmark (`v0.13.1`) is an audio plug-in QA toolkit for developers and AI-a
 - **Limiter stress (`limiter-stress`)** compares distortion, intermodulation, and true-peak overshoot at stepped input levels.
 - **VST3 measurement (`run`)** hosts plug-ins offline and compares the same test signals across a candidate and reference (with deterministic `thdn_levels` and occurrence-paired comparison).
 - **Number formatting (`ui-value-formatting` + `blocks/DaneNumbers.h`)** enforces ~3 significant digits, real units (`Hz`/`kHz`, `+dB`/`-dB`, `ms`/`s`, `LUFS`, `%`, `:1`), no `-0.0`, and automatic protection for musical note-division scales (`1/64`…`1`).
-- **Interface & alignment reviews (`layout`, `ui-text`, `ui-text-alignment`, `ui-control-readouts`, `ref-parity`, `ui-spectrum`, `ui-section-consistency`, `eq-filter-behavior`, `ui-presets-standard`)** check layout manifests, pill/button text centering, smooth Option A Gaussian (`sigma = 0.085` oct) FFT analyzers without boxcar cliffs, section consistency, Low/High Cut curve behavior, and in-plug-in Preset Save dialogs.
+- **Interface, spectrum, scrolling scope & alignment reviews (`layout`, `ui-text`, `ui-text-alignment`, `ui-control-readouts`, `ref-parity`, `ui-spectrum`, `ui-waveform`, `ui-section-consistency`, `eq-filter-behavior`, `ui-presets-standard`)** check layout manifests, pill/button text centering, smooth Option A Gaussian (`sigma = 0.085` oct) FFT analyzers, smooth time-domain scrolling oscilloscopes (`>= 25 ms` smoothed/peak-held envelope, cubic curves, filled ribbon paths — no sub-bass aliasing or stacked bars), section consistency, Low/High Cut curve behavior, and in-plug-in Preset Save dialogs.
 - **Reports & Standardized A/B Match Listener (`ab-player`, `report-html`)** generate structured JSON, Markdown, plots, and 100% offline Web Audio comparison players (`1`–`9` 12 ms crossfade keys, drag-to-loop waveform canvas, quick loop presets, and live 5-band Spectral + Transient-vs-Sustain `T–S` tables).
 
 ## Quick checks
