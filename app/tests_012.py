@@ -991,7 +991,7 @@ def test_mcp_and_perceptual(td):
     assert pr.returncode == 0, pr.stderr
     msgs = [json.loads(ln) for ln in pr.stdout.splitlines() if ln.strip()]
     by_id = {m["id"]: m for m in msgs if "id" in m}
-    assert len(by_id[2]["result"]["tools"]) >= 10
+    assert len(by_id[2]["result"]["tools"]) >= 11
     for cid in (3, 4):
         assert by_id[cid]["result"]["isError"] is False, by_id[cid]
         inner = json.loads(by_id[cid]["result"]["content"][0]["text"])
@@ -1007,8 +1007,8 @@ def test_perceptual_warp_and_joins(td):
     import bench as B
     import mcp_server as MS
 
-    assert B.VERSION == "0.13.2", B.VERSION
-    assert MS.VERSION == "0.13.2", MS.VERSION
+    assert B.VERSION == "0.14.0", B.VERSION
+    assert MS.VERSION == "0.14.0", MS.VERSION
 
     vdir = os.path.join(td, "pcp_0131")
     os.makedirs(vdir, exist_ok=True)
@@ -1045,7 +1045,7 @@ def test_perceptual_warp_and_joins(td):
     r_ls = subprocess.run([PY, BENCH, "perceptual", "--ref", p_ref_ls, "--cand", p_cnd_ls, "--out", o_ls], capture_output=True, text=True)
     assert r_ls.returncode == 0, r_ls.stdout + r_ls.stderr
     j_ls = json.load(open(os.path.join(o_ls, "perceptual.json")))
-    assert j_ls["bench"] == "0.13.2" and j_ls["alignment"]["int_delay_samples"] == 384 and j_ls["perceptual_score"] >= 97.0, j_ls
+    assert j_ls["bench"] == "0.14.0" and j_ls["alignment"]["int_delay_samples"] == 384 and j_ls["perceptual_score"] >= 97.0, j_ls
 
     # 2. Short 45 ms periodic vowel snippet shifted by fractional +384.35 samples (~8.0 ms)
     t_sn = np.arange(int(0.045 * sr), dtype=np.float64) / float(sr)
@@ -1164,7 +1164,7 @@ def test_perceptual_warp_and_joins(td):
     pr = subprocess.run([PY, BENCH, "mcp"], input="\n".join(json.dumps(x) for x in reqs) + "\n", capture_output=True, text=True, timeout=60)
     assert pr.returncode == 0, pr.stderr
     by_id = {m["id"]: m for m in (json.loads(ln) for ln in pr.stdout.splitlines() if ln.strip()) if "id" in m}
-    assert by_id[1]["result"]["serverInfo"]["version"] == "0.13.2", by_id[1]
+    assert by_id[1]["result"]["serverInfo"]["version"] == "0.14.0", by_id[1]
     assert by_id[2]["result"]["isError"] is False and json.loads(by_id[2]["result"]["content"][0]["text"])["data"]["perceptual_score"] >= 92.0, by_id[2]
     assert by_id[3]["result"]["isError"] is False and json.loads(by_id[3]["result"]["content"][0]["text"])["data"]["joins_summary"]["audible_joins"] >= 2, by_id[3]
     print("PASS: v0.13.1 perceptual (VERSION parity, leading-silence/8ms slide, warp tracking, joins click/dip/timbre vs clean slide, MCP)")
@@ -1313,6 +1313,82 @@ def test_scrolling_scope_and_bass_control_audit(td):
     print("PASS: v0.13.2 scrolling scope audit (Bass Control aliasing/jagged/blocky caught in ui-waveform & ui-spectrum; smooth scope & all gate profiles pass)")
 
 
+def test_zword_decode_and_mcp(td):
+    """v0.14.0: Zword fast Rust decoder (`aim-bench decode` + `aim_decode` MCP)."""
+    import shutil
+    sys.path.insert(0, os.path.join(HERE, "deep"))
+    import zword_decode as ZD
+
+    zdir = os.path.join(td, "zword_test")
+    os.makedirs(zdir, exist_ok=True)
+    store_d = os.path.join(zdir, "store")
+
+    try:
+        zbin = ZD.find_zword()
+    except RuntimeError as e:
+        assert "sai2fast/zword" in str(e), e
+        print("PASS: v0.14.0 zword_decode graceful missing-binary error (zword not installed here)")
+        return
+
+    assert os.path.isfile(zbin), zbin
+    target_bin = None
+    cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+    if cc:
+        c_src = os.path.join(zdir, "sample.c")
+        _write_file(
+            c_src,
+            """
+            #include <stdio.h>
+            int calc_gain(int x) { return x * 3 + 7; }
+            int main(int argc, char** argv) {
+                printf("AIM_DECODE_TEST %d\\n", calc_gain(argc));
+                return 0;
+            }
+            """,
+        )
+        out_bin = os.path.join(zdir, "sample_bin")
+        cr = subprocess.run([cc, "-O0", "-g", c_src, "-o", out_bin], capture_output=True, text=True)
+        if cr.returncode == 0 and os.path.isfile(out_bin):
+            target_bin = out_bin
+
+    if target_bin is None:
+        bh = os.path.join(HERE, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
+        target_bin = bh if os.path.isfile(bh) else "/usr/bin/true"
+
+    out_cli = os.path.join(zdir, "cli_out")
+    cmd = [PY, BENCH, "decode", target_bin, "--out", out_cli, "--store", store_d, "--max-decompile", "2"]
+    if target_bin.endswith("sample_bin"):
+        cmd += ["--function", "calc_gain", "--string", "AIM_DECODE_TEST"]
+    r_cli = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    assert r_cli.returncode == 0, r_cli.stdout + r_cli.stderr
+    assert "We're going to decode this" in r_cli.stdout, r_cli.stdout
+    dj = json.load(open(os.path.join(out_cli, "decode.json")))
+    assert dj["bench"] == "0.14.0" and dj["engine"] == "zword", dj
+    assert os.path.isfile(os.path.join(out_cli, "DECODE.md"))
+    if target_bin.endswith("sample_bin"):
+        assert dj["decompiled"] and len(dj["decompiled"][0]["pseudocode"].strip()) >= 20, dj["decompiled"]
+
+    out_mcp = os.path.join(zdir, "mcp_out")
+    dec_args = {"target": target_bin, "out": out_mcp, "store": store_d, "max_decompile": 1}
+    if target_bin.endswith("sample_bin"):
+        dec_args["function"] = "calc_gain"
+    reqs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "aim_decode", "arguments": dec_args}},
+    ]
+    pr = subprocess.run([PY, BENCH, "mcp"], input="\n".join(json.dumps(x) for x in reqs) + "\n", capture_output=True, text=True, timeout=120)
+    assert pr.returncode == 0, pr.stderr
+    by_id = {m["id"]: m for m in (json.loads(ln) for ln in pr.stdout.splitlines() if ln.strip()) if "id" in m}
+    tools = [t["name"] for t in by_id[2]["result"]["tools"]]
+    assert len(tools) >= 11 and "aim_decode" in tools, tools
+    assert by_id[3]["result"]["isError"] is False, by_id[3]
+    inner = json.loads(by_id[3]["result"]["content"][0]["text"])
+    assert inner["exit_code"] == 0 and inner["data"]["engine"] == "zword", inner
+    print("PASS: v0.14.0 zword decode (aim-bench decode, verbal signal, pseudocode, aim_decode MCP)")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_doctor_builtins(td)
@@ -1331,6 +1407,7 @@ def main():
         test_mcp_and_perceptual(td)
         test_perceptual_warp_and_joins(td)
         test_scrolling_scope_and_bass_control_audit(td)
+        test_zword_decode_and_mcp(td)
     print("ALL PASS")
 
 

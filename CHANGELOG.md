@@ -2,6 +2,17 @@
 
 All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
 
+## [v0.14.0] — 2026-12-22
+
+### Added
+- **Zword Fast Rust Binary Decoder (`aim-bench decode` / `app/deep/zword_decode.py`)**
+  - Integrates [`sai2fast/zword`](https://github.com/sai2fast/zword) (`v0.2.4`, Apache-2.0) for fast whole-binary inspection, symbol/string search, Mach-O entropy check, caller lookup, and clean byte-backed C pseudocode generation (`decode.json` + `DECODE.md`, plus `--raw` passthrough to `zword`).
+  - Enforces private `0700` store permissions required by Zword's macOS path trust check and surfaces JSON error messages cleanly.
+- **`aim_decode` MCP Tool (#11) & Verbal Signal Convention**
+  - Adds `aim_decode` to `app/mcp_server.py` (now 11 typed tools, with automatic offline fallback).
+  - Establishes the agent verbal signal convention: announce **"We're going to decode this"** whenever running AIM Benchmark's Zword engine so users know which decoder is active.
+  - Bumps `VERSION` to `0.14.0` across `app/bench.py`, `app/mcp_server.py`, `app/perceptual.py`, and `app/deep/zword_decode.py`.
+
 ## [v0.13.2] — 2026-12-19
 
 ### Added

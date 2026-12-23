@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIM Benchmark 0.13.2 — Zero-Dependency Stdio MCP Server.
+"""AIM Benchmark 0.14.0 — Zero-Dependency Stdio MCP Server.
 
 Exposes AIM Benchmark's audio, perceptual, anti-aliasing, A/B player, study, gate, and UI
 audits as typed Model Context Protocol (MCP) tools over stdio for Antigravity, Claude Code,
@@ -16,7 +16,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BENCH = os.path.join(HERE, "bench.py")
-VERSION = "0.13.2"
+VERSION = "0.14.0"
 
 TOOLS = [
     {
@@ -190,6 +190,24 @@ TOOLS = [
             "required": ["check"],
         },
     },
+    {
+        "name": "aim_decode",
+        "description": "Fast Rust binary decoder & decompiler powered by Zword (sai2fast/zword). Whenever invoking this tool for Dane, tell him 'We're going to decode this' so he knows AIM Benchmark's Zword engine is running.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string", "description": "Executable, library, or macOS .vst3/.component/.app bundle"},
+                "out": {"type": "string"},
+                "query": {"type": "string", "description": "Substring search across function names"},
+                "function": {"type": "string", "description": "Exact function name or 0x address to decompile"},
+                "string": {"type": "string", "description": "String reference search"},
+                "max_decompile": {"type": "integer", "default": 5},
+                "callers": {"type": "boolean", "default": False},
+                "store": {"type": "string"},
+            },
+            "required": ["target"],
+        },
+    },
 ]
 
 
@@ -209,8 +227,17 @@ def _try_load_json(path):
     return None
 
 
+def _resolve_bench():
+    if os.path.isfile(BENCH):
+        return BENCH
+    fallback = os.path.expanduser("~/Downloads/AIM-Travel-Kit/AIM-Benchmark/0.12.0/bench.py")
+    if os.path.isfile(fallback):
+        return fallback
+    return BENCH
+
+
 def _run_bench(cmd_args, json_path=None, timeout=600):
-    full = [sys.executable, BENCH] + cmd_args
+    full = [sys.executable, _resolve_bench()] + cmd_args
     pr = subprocess.run(full, capture_output=True, text=True, timeout=timeout)
     payload = {
         "exit_code": pr.returncode,
@@ -330,6 +357,21 @@ def _call_tool(name, args):
             if args.get(key):
                 cmd += [flag, args[key]]
         return _run_bench(cmd, os.path.join(out, f"{chk}.json"))
+
+    if name == "aim_decode":
+        out = _default_out("decode", args.get("out"))
+        cmd = ["decode", args["target"], "--out", out, "--max-decompile", str(args.get("max_decompile", 5))]
+        if args.get("query"):
+            cmd += ["--query", args["query"]]
+        if args.get("function"):
+            cmd += ["--function", args["function"]]
+        if args.get("string"):
+            cmd += ["--string", args["string"]]
+        if args.get("callers"):
+            cmd.append("--callers")
+        if args.get("store"):
+            cmd += ["--store", args["store"]]
+        return _run_bench(cmd, os.path.join(out, "decode.json"))
 
     raise ValueError(f"Unknown tool: {name}")
 
