@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIM Benchmark 0.14.0 — Zero-Dependency Stdio MCP Server.
+"""AIM Benchmark 0.14.1 — Zero-Dependency Stdio MCP Server.
 
 Exposes AIM Benchmark's audio, perceptual, anti-aliasing, A/B player, study, gate, and UI
 audits as typed Model Context Protocol (MCP) tools over stdio for Antigravity, Claude Code,
@@ -16,7 +16,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BENCH = os.path.join(HERE, "bench.py")
-VERSION = "0.14.0"
+VERSION = "0.14.1"
 
 TOOLS = [
     {
@@ -208,6 +208,26 @@ TOOLS = [
             "required": ["target"],
         },
     },
+    {
+        "name": "aim_scope",
+        "description": "Real-audio & sidechain trigger-locked bipolar oscilloscope producing scope.json, SCOPE.md, 2-panel scope-sheet.png, and 100% offline interactive scope.html (1/8, 1/4, 1/2, 1 Bar, Full zoom).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "out": {"type": "string", "description": "Optional output folder (temp dir used if omitted)"},
+                "wav": {"type": "string", "description": "Dry/stimulus WAV path (defaults to ref-kick-lonlioni-04.wav)"},
+                "ref": {"type": "string", "description": "Reference WAV path or device spec"},
+                "cand": {"type": "string", "description": "Candidate WAV path or device spec"},
+                "sidechain": {"type": "string", "description": "Optional sidechain WAV path"},
+                "bpm": {"type": "number", "default": 120.0},
+                "zoom": {"type": "string", "enum": ["1/8", "1/4", "1/2", "1bar", "full"], "default": "1/4"},
+                "align": {"type": "boolean", "default": True},
+                "rate": {"type": "integer"},
+                "ref_sets": {"type": "array", "items": {"type": "string"}},
+                "cand_sets": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+    },
 ]
 
 
@@ -372,6 +392,27 @@ def _call_tool(name, args):
         if args.get("store"):
             cmd += ["--store", args["store"]]
         return _run_bench(cmd, os.path.join(out, "decode.json"))
+
+    if name == "aim_scope":
+        out = _default_out("scope", args.get("out"))
+        cmd = ["scope", "--out", out, "--bpm", str(args.get("bpm", 120.0)), "--zoom", str(args.get("zoom", "1/4"))]
+        if args.get("wav"):
+            cmd += ["--wav", args["wav"]]
+        if args.get("ref"):
+            cmd += ["--ref", args["ref"]]
+        if args.get("cand"):
+            cmd += ["--cand", args["cand"]]
+        if args.get("sidechain"):
+            cmd += ["--sidechain", args["sidechain"]]
+        if args.get("align") is False:
+            cmd.append("--no-align")
+        if args.get("rate"):
+            cmd += ["--rate", str(args["rate"])]
+        for s in args.get("ref_sets") or []:
+            cmd += ["--ref-set", s]
+        for s in args.get("cand_sets") or []:
+            cmd += ["--cand-set", s]
+        return _run_bench(cmd, os.path.join(out, "scope.json"))
 
     raise ValueError(f"Unknown tool: {name}")
 

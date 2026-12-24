@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIM Benchmark 0.14.0 - a scriptable, PluginDoctor-style test suite for agents (no GUI).
+"""AIM Benchmark 0.14.1 - a scriptable, PluginDoctor-style test suite for agents (no GUI).
 
 Runs the same tests on a REFERENCE and a CANDIDATE (each one a plug-in, outboard hardware through BusCapture, a command,
 a folder of earlier renders, or a built-in test device) and writes one JSON file, PNG overlay plots, report.html and a short summary.
@@ -43,6 +43,7 @@ Nothing is hidden behind one music null: every number is compared and every gap 
   bench.py validate <plug-in> --out <dir>          (0.6.0: pluginval (bundled) + auval, no GUI tests)
   bench.py deep <binary or bundle> --out <dir>     (0.6.0: Ghidra read of the code, bundled Java + Ghidra; study runs it itself)
   bench.py decode <binary or bundle> --out <dir> [--query X|--function X|--string X|--raw ...] (0.14.0: fast Rust binary decode/decompile via Zword)
+  bench.py scope --out <dir> [--wav W] [--ref R] [--cand C] [--sidechain S] [--zoom 1/4]   (0.14.1: real-audio & sidechain bipolar oscilloscope)
   bench.py study --ref <device> --cand <device> --out <study folder> [--label "what changed"]   (0.4.0)
 
 Devices:
@@ -64,7 +65,7 @@ sys.path.insert(0, HERE)
 import plots as P
 import blocks as K
 
-VERSION = "0.14.0"
+VERSION = "0.14.1"
 BENCHHOST = os.path.join(HERE, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
 BUSCAPTURE = os.path.join(HERE, "bin", "BusCapture")
 HW_DEVICE = "Universal Audio Thunderbolt"
@@ -1100,6 +1101,8 @@ def main():
         import ab_player as ABP; sys.exit(ABP.main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "perceptual":         # 0.13.0: 24-Bark perceptual audibility & masking audit
         import perceptual as PCP; sys.exit(PCP.main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "scope":              # 0.14.1: real-audio & sidechain bipolar oscilloscope
+        import scope as SCP; sys.exit(SCP.main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "mcp":                # 0.13.0: zero-dependency stdio MCP server
         import mcp_server as MCP; sys.exit(MCP.main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "report-html":        # 0.10.0/0.12.6: offline HTML A/B report

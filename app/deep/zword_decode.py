@@ -20,7 +20,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 BENCH_DIR = os.path.dirname(HERE)
 AIM_ROOT = os.path.dirname(BENCH_DIR)
-VERSION = "0.14.0"
+VERSION = "0.14.1"
 
 
 def _exe_names():

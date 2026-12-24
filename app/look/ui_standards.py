@@ -435,6 +435,8 @@ def _detect_stock_juce_popup_in_png(png_path):
         box_w = int(xs[-1] - xs[0] + 1)
         sub = slate[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1]
         if sub.mean() >= 0.35 and box_w >= 45 and box_h >= 35:
+            if box_w >= int(im.shape[1] * 0.92) and box_h >= int(im.shape[0] * 0.92):
+                return None  # outer plugin chassis, not an overlaid popup menu
             med_pop = np.median(im[slate], axis=0)
             return {
                 "box": [int(xs[0]), int(ys[0]), box_w, box_h],
@@ -442,6 +444,161 @@ def _detect_stock_juce_popup_in_png(png_path):
                 "popup_rgb": [int(med_pop[0]), int(med_pop[1]), int(med_pop[2])],
                 "canvas_rgb": [int(med_r), int(med_g), int(med_b)],
             }
+    return None
+
+
+def _detect_stock_juce_dialog_in_png(png_path):
+    """Detect unthemed stock JUCE DialogWindow / DocumentWindow titlebars and red close buttons.
+
+    Unlike `_detect_stock_juce_popup_in_png`, this does NOT bail out on cool blue-slate plugin
+    chassis (which caused *Stream from apps* to slip through on blue-grey plugins).
+    """
+    try:
+        import numpy as np
+        from PIL import Image
+        im = np.asarray(Image.open(png_path).convert("RGB"), dtype=np.int16)
+    except Exception:
+        return None
+    H, W, _ = im.shape
+    if H < 100 or W < 160:
+        return None
+    r, g, b = im[:, :, 0], im[:, :, 1], im[:, :, 2]
+
+    # Stock JUCE V4 DialogWindow titlebar strip: cool slate-teal (#263238..#3d4c55)
+    slate = (r >= 26) & (r <= 68) & (g >= 38) & (g <= 80) & (b >= 45) & (b <= 92) & ((b - r) >= 8) & (b >= g)
+    # Stock JUCE red close button (#8d2323..#d03030)
+    red_btn = (r >= 115) & (g <= 80) & (b <= 80) & ((r - g) >= 55) & ((r - b) >= 55)
+
+    min_bar_w = max(160, int(W * 0.18))
+    bar_rows = slate.sum(axis=1) >= min_bar_w
+    if bar_rows.sum() >= 18:
+        ys = np.where(bar_rows)[0]
+        # Find longest contiguous vertical band of titlebar rows (height 18..90 px)
+        bands = []
+        s0 = int(ys[0])
+        prev = s0
+        for y in ys[1:]:
+            yi = int(y)
+            if yi > prev + 3:
+                bands.append((s0, prev))
+                s0 = yi
+            prev = yi
+        bands.append((s0, prev))
+        for y0, y1 in bands:
+            bh = y1 - y0 + 1
+            if not (18 <= bh <= 96):
+                continue
+            band_slate = slate[y0:y1 + 1, :]
+            band_cols = band_slate.sum(axis=0) >= max(10, int(bh * 0.55))
+            if band_cols.sum() < min_bar_w:
+                continue
+            xs = np.where(band_cols)[0]
+            bx0, bx1 = int(xs[0]), int(xs[-1])
+            # Check for stock JUCE red close button directly inside or adjacent to this titlebar band
+            pad_x0 = max(0, bx0 - max(90, int(bh * 2.2)))
+            pad_x1 = min(W, bx1 + max(90, int(bh * 2.2)))
+            r_band = red_btn[y0:y1 + 1, pad_x0:pad_x1]
+            r_px = int(r_band.sum())
+            if r_px >= max(120, int(bh * bh * 0.14)):
+                rys, rxs = np.where(r_band)
+                rw = int(rxs.max() - rxs.min() + 1)
+                rh = int(rys.max() - rys.min() + 1)
+                # Close button is compact & roughly square (not a wide red EQ/meter bar)
+                if 14 <= rw <= bh * 2.4 and 14 <= rh <= bh + 4:
+                    tb_rgb = np.median(im[y0:y1 + 1, bx0:bx1 + 1][band_slate[:, bx0:bx1 + 1]], axis=0)
+                    # Sample interior just below titlebar
+                    int_y0 = min(H - 1, y1 + 8)
+                    int_y1 = min(H, y1 + max(40, int(bh * 3.0)))
+                    int_rgb = np.median(im[int_y0:int_y1, bx0:bx1 + 1].reshape(-1, 3), axis=0)
+                    return {
+                        "kind": "stock-juce-dialog-screenshot",
+                        "box": [bx0, y0, bx1 - bx0 + 1, bh],
+                        "titlebar_rgb": [int(tb_rgb[0]), int(tb_rgb[1]), int(tb_rgb[2])],
+                        "interior_rgb": [int(int_rgb[0]), int(int_rgb[1]), int(int_rgb[2])],
+                        "close_btn_px": r_px,
+                    }
+
+    # Pass 2: red-close-button-anchored pass (handles solid blue-slate plugin chassis surrounding a dark modal)
+    r_rows = np.where(red_btn.sum(axis=1) >= 8)[0]
+    if len(r_rows) >= 14:
+        rbands = []
+        s0 = int(r_rows[0])
+        prev = s0
+        for ry in r_rows[1:]:
+            ryi = int(ry)
+            if ryi > prev + 3:
+                rbands.append((s0, prev))
+                s0 = ryi
+            prev = ryi
+        rbands.append((s0, prev))
+        for ry0, ry1 in rbands:
+            rh = ry1 - ry0 + 1
+            if not (14 <= rh <= 75):
+                continue
+            r_cols = np.where(red_btn[ry0:ry1 + 1, :].sum(axis=0) >= max(4, int(rh * 0.3)))[0]
+            if len(r_cols) < 14:
+                continue
+            cbands = []
+            c0 = int(r_cols[0])
+            cprev = c0
+            for rx in r_cols[1:]:
+                rxi = int(rx)
+                if rxi > cprev + 3:
+                    cbands.append((c0, cprev))
+                    c0 = rxi
+                cprev = rxi
+            cbands.append((c0, cprev))
+            for rx0, rx1 in cbands:
+                rw = rx1 - rx0 + 1
+                if not (14 <= rw <= 75):
+                    continue
+                ratio = rw / float(rh)
+                if not (0.5 <= ratio <= 2.2):
+                    continue
+                patch = red_btn[ry0:ry1 + 1, rx0:rx1 + 1]
+                r_px = int(patch.sum())
+                if float(r_px) / float(rw * rh) < 0.25:
+                    continue
+                for sx0, sx1 in ((rx1 + 2, min(W, rx1 + 420)), (max(0, rx0 - 420), max(0, rx0 - 2))):
+                    if (sx1 - sx0) < 140:
+                        continue
+                    strip = slate[ry0:ry1 + 1, sx0:sx1]
+                    if strip.size == 0 or float(strip.mean()) < 0.55:
+                        continue
+                    int_y0 = min(H - 1, ry1 + 8)
+                    int_y1 = min(H, ry1 + 48)
+                    if int_y1 <= int_y0:
+                        continue
+                    tb_rgb = np.median(im[ry0:ry1 + 1, sx0:sx1][strip], axis=0)
+                    int_rgb = np.median(im[int_y0:int_y1, sx0:sx1].reshape(-1, 3), axis=0)
+                    if float(np.sum(np.abs(tb_rgb - int_rgb))) >= 24.0:
+                        bx0 = min(rx0, sx0)
+                        bx1 = max(rx1, sx1)
+                        return {
+                            "kind": "stock-juce-dialog-screenshot",
+                            "box": [bx0, ry0, bx1 - bx0 + 1, rh],
+                            "titlebar_rgb": [int(tb_rgb[0]), int(tb_rgb[1]), int(tb_rgb[2])],
+                            "interior_rgb": [int(int_rgb[0]), int(int_rgb[1]), int(int_rgb[2])],
+                            "close_btn_px": r_px,
+                        }
+
+    # Secondary check: stark flat dark/light modal rectangle clashing with a noticeably different chassis
+    med_all = np.median(im.reshape(-1, 3), axis=0)
+    luma_all = (0.2126 * med_all[0] + 0.7152 * med_all[1] + 0.0722 * med_all[2]) / 255.0
+    # Scan top 20% for a bright flat titlebar (>0.72 luma) over a dark chassis (<0.28 luma), or vice versa
+    if luma_all < 0.28:
+        row_luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+        bright_rows = (row_luma > 0.72).sum(axis=1) >= int(W * 0.30)
+        if bright_rows.sum() >= 20:
+            ys = np.where(bright_rows)[0]
+            if int(ys[-1] - ys[0] + 1) <= 72:
+                return {
+                    "kind": "dialog-theme-clash-screenshot",
+                    "box": [0, int(ys[0]), W, int(ys[-1] - ys[0] + 1)],
+                    "titlebar_rgb": [int(np.median(r[ys])), int(np.median(g[ys])), int(np.median(b[ys]))],
+                    "interior_rgb": [int(med_all[0]), int(med_all[1]), int(med_all[2])],
+                    "close_btn_px": 0,
+                }
     return None
 
 
@@ -554,6 +711,80 @@ def audit_ui_popups(out_dir, source_dir=None, pictures=None, accepted=None):
                     ),
                 })
 
+    # Also audit DialogWindow / DocumentWindow / AlertWindow / CallOutBox theming
+    dlg_ctor_rx = re.compile(
+        r"\b(?:DialogWindow\s*::\s*LaunchOptions|DialogWindow|DocumentWindow|AlertWindow|CallOutBox)\b"
+    )
+    dlg_show_rx = re.compile(
+        r"\b(?:launchAsync|showDialog|showOkCancelBox|showYesNoCancelBox|showMessageBoxAsync|DialogWindow\s*\(|new\s+(?:juce::)?DialogWindow)\b"
+    )
+    for rel, _, _, code_lines, stripped in files:
+        if not dlg_ctor_rx.search(stripped):
+            continue
+        for ln, line in enumerate(code_lines, 1):
+            # Ignore simple class declarations / comments / forward declarations
+            if re.search(r"^\s*(?:class|struct)\s+", line) or line.strip().endswith(";"):
+                if "LaunchOptions" not in line and "show" not in line and "launchAsync" not in line and "useNativeTitleBar" not in line and "setUsingNativeTitleBar" not in line:
+                    continue
+            # 1) Explicit native titlebar on custom-skinned dialog window
+            if re.search(r"(?:setUsingNativeTitleBar\s*\(\s*true\s*\)|useNativeTitleBar\s*=\s*true)", line):
+                issues.append({
+                    "kind": "stock-juce-titlebar",
+                    "severity": "error",
+                    "file": rel,
+                    "line": ln,
+                    "msg": (
+                        f"{rel}:{ln}: Dialog/Document window enables OS/native titlebar (`useNativeTitleBar = true` / "
+                        "`setUsingNativeTitleBar(true)`) instead of matching the plugin chassis theme."
+                    ),
+                })
+                continue
+            # 2) DialogWindow / AlertWindow / CallOutBox launch without LookAndFeel or themed background
+            if dlg_ctor_rx.search(line) and dlg_show_rx.search(line):
+                lo = max(0, ln - 14)
+                hi = min(len(code_lines), ln + 16)
+                ctx = "\n".join(code_lines[lo:hi])
+                has_dlg_lnf = bool(
+                    has_global_default_lnf
+                    or has_editor_lnf
+                    or re.search(r"setLookAndFeel|lookAndFeel|useNativeTitleBar\s*=\s*false|setUsingNativeTitleBar\s*\(\s*false\s*\)", ctx)
+                )
+                has_dlg_bg = bool(
+                    re.search(r"dialogBackgroundColour|backgroundColour|backgroundColourId|DocumentWindow::backgroundColourId|setBackgroundColour", ctx)
+                )
+                if (not has_dlg_lnf) or (not has_dlg_bg and "DialogWindow" in line):
+                    issues.append({
+                        "kind": "unthemed-dialog-window",
+                        "severity": "error",
+                        "file": rel,
+                        "line": ln,
+                        "msg": (
+                            f"{rel}:{ln}: Dialog/Alert/CallOut window created without attaching custom LookAndFeel and "
+                            "matching `backgroundColour` (`useNativeTitleBar = false`) — JUCE renders stock default "
+                            "slate-teal chrome with red close button instead of matching the plugin theme."
+                        ),
+                    })
+            elif re.search(r"DialogWindow\s*::\s*LaunchOptions", line):
+                lo = max(0, ln - 2)
+                hi = min(len(code_lines), ln + 20)
+                ctx = "\n".join(code_lines[lo:hi])
+                if "launchAsync" in ctx or "create" in ctx:
+                    has_custom_bg = bool(re.search(r"\bbackgroundColour\b|\bsetBackgroundColour\b|dialogBackgroundColour", ctx))
+                    has_no_native = bool(re.search(r"useNativeTitleBar\s*=\s*false", ctx))
+                    has_lnf = bool(re.search(r"setLookAndFeel|lookAndFeel", ctx) or has_global_default_lnf)
+                    if not (has_custom_bg and has_no_native and has_lnf):
+                        issues.append({
+                            "kind": "unthemed-dialog-window",
+                            "severity": "error",
+                            "file": rel,
+                            "line": ln,
+                            "msg": (
+                                f"{rel}:{ln}: `DialogWindow::LaunchOptions` missing one or more of: "
+                                "`backgroundColour` (plugin chassis), `useNativeTitleBar = false`, or custom LookAndFeel — "
+                                "child popup windows must look native to the plugin theme."
+                            ),
+                        })
+
     pics = _expand_pictures(pictures)
     for p in pics:
         hit = _detect_stock_juce_popup_in_png(p)
@@ -567,6 +798,20 @@ def audit_ui_popups(out_dir, source_dir=None, pictures=None, accepted=None):
                     f"{os.path.basename(p)}: Stock JUCE slate-teal popup menu RGB {hit['popup_rgb']} detected on "
                     f"neutral canvas RGB {hit['canvas_rgb']} at box {hit['box']} ({hit['pixels']} px) — "
                     "attach custom LookAndFeel / `.withParentComponent(...)` so popups match the plugin theme."
+                ),
+            })
+        dhit = _detect_stock_juce_dialog_in_png(p)
+        if dhit:
+            issues.append({
+                "kind": dhit["kind"],
+                "severity": "error",
+                "file": os.path.basename(p),
+                "line": 0,
+                "msg": (
+                    f"{os.path.basename(p)}: Unthemed child DialogWindow chrome detected at box {dhit['box']} "
+                    f"(titlebar RGB {dhit['titlebar_rgb']}, interior RGB {dhit['interior_rgb']}, "
+                    f"close-button px={dhit['close_btn_px']}) — theme child dialogs to match the plugin chassis "
+                    "(no stock JUCE slate titlebar or red close button)."
                 ),
             })
 
@@ -1150,6 +1395,7 @@ def audit_ui_brand_hygiene(
 
 # ------------------------------------------------------------------ 5. UI-SPECTRUM (anti-boxy Pro-Q 3 smooth FFT)
 REF_DISPLAY_STANDARDS = os.path.join(AIM_VER_DIR, "signals", "visual-refs", "DISPLAY-STANDARDS.md")
+REF_WAVEFORM_LEFT_CYCLE = os.path.join(AIM_VER_DIR, "signals", "visual-refs", "waveform-left-cycle-standard.jpg")
 REF_SPECTRUM_GOOD_BAD = os.path.join(AIM_VER_DIR, "signals", "visual-refs", "spectrum-good-proq3-vs-bad-dc.png")
 REF_SPECTRUM_OPTION_A = os.path.join(AIM_VER_DIR, "signals", "visual-refs", "spectrum-option-a-gaussian.png")
 REF_SPECTRUM_BOXY = os.path.join(AIM_VER_DIR, "signals", "visual-refs", "spectrum-bad-boxy-example.png")
@@ -1642,6 +1888,46 @@ def audit_ui_waveform(out_dir, source_dir=None, pictures=None, mode="auto", acce
                     "msg": f"{rel}: Oscilloscope lacks trigger / sync mode (`Sync`, `MIDI`, `Audio`) so transients cannot lock stably in view.",
                 })
 
+        # 4) Bipolar cycle waveform standards (skip scrolling level/GR meters like BassControl)
+        is_scroll_meter = bool(re.search(r"(BassControl|scrolling\s+low-end|level\s+meter|gr\s+meter|scopeHop)", rel + "\n" + stripped, re.I))
+        if not is_scroll_meter:
+            # Flag symmetric ±std::abs / ±fabsf blob rendering instead of signed bipolar cycles
+            has_signed_sample = bool(re.search(r"(minSample|maxSample|peakLo|peakHi|sMin|sMax|\bneg\b|\bpos\b|sample\s*\*\s*halfH|midY\s*-\s*val|midY\s*-\s*s\b)", stripped))
+            abs_blob_m = re.search(
+                r"(?:midY|cy|centerY|halfH)\s*[-+]\s*(?:std::abs|fabsf?|abs)\s*\([^)]*(?:sample|wave|sig|in\[|out\[|buf\[|peak)",
+                stripped,
+            )
+            if abs_blob_m and not has_signed_sample:
+                ln = stripped[:abs_blob_m.start()].count("\n") + 1
+                issues.append({
+                    "kind": "symmetric-abs-blob-waveform",
+                    "severity": "error",
+                    "file": rel,
+                    "line": ln,
+                    "msg": (
+                        f"{rel}:{ln}: Waveform plots mirrored `±abs(sample)` blob envelope instead of true signed "
+                        f"bipolar cycles (+v / -v around zero line). Follow `{os.path.basename(REF_WAVEFORM_LEFT_CYCLE)}` "
+                        "so kick pitch cycles and phase remain readable."
+                    ),
+                })
+
+            # Flag hardcoded over-zoomed multi-second waveform windows (>= 4 s) with no zoom/timebase controls
+            has_zoom_ctrl = bool(re.search(r"(1/8|1/4|1/2|1\s*Bar|timebase|zoom|beatsPer)", stripped, re.I))
+            wide_sec_m = re.search(r"\b(?:windowSeconds|scopeSeconds|displaySeconds|historySeconds)\s*=\s*([4-9](?:\.\d+)?|\d{2,}(?:\.\d+)?)\b", stripped)
+            if wide_sec_m and not has_zoom_ctrl:
+                ln = stripped[:wide_sec_m.start()].count("\n") + 1
+                issues.append({
+                    "kind": "overzoomed-blob-timebase",
+                    "severity": "warn",
+                    "file": rel,
+                    "line": ln,
+                    "msg": (
+                        f"{rel}:{ln}: Waveform window hardcoded to `{wide_sec_m.group(0)} s` with no zoom/timebase "
+                        "selector (`1/8`, `1/4`, `1/2`, `1 Bar`), producing squeezed blob silhouettes instead of "
+                        f"inspectable kick cycles (ref: `{os.path.basename(REF_WAVEFORM_LEFT_CYCLE)}`)."
+                    ),
+                })
+
     scroll_files, scroll_issues = _audit_scrolling_scopes(files)
     for sf in scroll_files:
         if sf not in wave_files:
@@ -1688,6 +1974,7 @@ def audit_ui_waveform(out_dir, source_dir=None, pictures=None, mode="auto", acce
         "reference_kick_wav": REF_KICK_WAV,
         "reference_kick_loop_wav": REF_KICK_LOOP_WAV,
         "reference_standards": REF_DISPLAY_STANDARDS,
+        "reference_waveform_left_cycle": REF_WAVEFORM_LEFT_CYCLE,
         "issues": kept,
     }
     json.dump(res, open(os.path.join(out_dir, "ui-waveform.json"), "w"), indent=2)
@@ -1696,6 +1983,7 @@ def audit_ui_waveform(out_dir, source_dir=None, pictures=None, mode="auto", acce
         f"Checked {note}. {len(errs)} errors, {len(warns)} warnings.",
         f"Reference Kick Stimulus: `{REF_KICK_WAV}` (`120 BPM loop`: `{REF_KICK_LOOP_WAV}`)",
         f"Visual References (`1 Bar`, `1/2`, `1/4`, `1/8`): `{REF_DISPLAY_STANDARDS}`",
+        f"Bipolar Cycle Standard (left ref): `{REF_WAVEFORM_LEFT_CYCLE}`",
         "",
     ]
     for iss in kept:

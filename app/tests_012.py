@@ -1007,8 +1007,8 @@ def test_perceptual_warp_and_joins(td):
     import bench as B
     import mcp_server as MS
 
-    assert B.VERSION == "0.14.0", B.VERSION
-    assert MS.VERSION == "0.14.0", MS.VERSION
+    assert B.VERSION == "0.14.1", B.VERSION
+    assert MS.VERSION == "0.14.1", MS.VERSION
 
     vdir = os.path.join(td, "pcp_0131")
     os.makedirs(vdir, exist_ok=True)
@@ -1045,7 +1045,7 @@ def test_perceptual_warp_and_joins(td):
     r_ls = subprocess.run([PY, BENCH, "perceptual", "--ref", p_ref_ls, "--cand", p_cnd_ls, "--out", o_ls], capture_output=True, text=True)
     assert r_ls.returncode == 0, r_ls.stdout + r_ls.stderr
     j_ls = json.load(open(os.path.join(o_ls, "perceptual.json")))
-    assert j_ls["bench"] == "0.14.0" and j_ls["alignment"]["int_delay_samples"] == 384 and j_ls["perceptual_score"] >= 97.0, j_ls
+    assert j_ls["bench"] == "0.14.1" and j_ls["alignment"]["int_delay_samples"] == 384 and j_ls["perceptual_score"] >= 97.0, j_ls
 
     # 2. Short 45 ms periodic vowel snippet shifted by fractional +384.35 samples (~8.0 ms)
     t_sn = np.arange(int(0.045 * sr), dtype=np.float64) / float(sr)
@@ -1164,7 +1164,7 @@ def test_perceptual_warp_and_joins(td):
     pr = subprocess.run([PY, BENCH, "mcp"], input="\n".join(json.dumps(x) for x in reqs) + "\n", capture_output=True, text=True, timeout=60)
     assert pr.returncode == 0, pr.stderr
     by_id = {m["id"]: m for m in (json.loads(ln) for ln in pr.stdout.splitlines() if ln.strip()) if "id" in m}
-    assert by_id[1]["result"]["serverInfo"]["version"] == "0.14.0", by_id[1]
+    assert by_id[1]["result"]["serverInfo"]["version"] == "0.14.1", by_id[1]
     assert by_id[2]["result"]["isError"] is False and json.loads(by_id[2]["result"]["content"][0]["text"])["data"]["perceptual_score"] >= 92.0, by_id[2]
     assert by_id[3]["result"]["isError"] is False and json.loads(by_id[3]["result"]["content"][0]["text"])["data"]["joins_summary"]["audible_joins"] >= 2, by_id[3]
     print("PASS: v0.13.1 perceptual (VERSION parity, leading-silence/8ms slide, warp tracking, joins click/dip/timbre vs clean slide, MCP)")
@@ -1363,7 +1363,7 @@ def test_zword_decode_and_mcp(td):
     assert r_cli.returncode == 0, r_cli.stdout + r_cli.stderr
     assert "We're going to decode this" in r_cli.stdout, r_cli.stdout
     dj = json.load(open(os.path.join(out_cli, "decode.json")))
-    assert dj["bench"] == "0.14.0" and dj["engine"] == "zword", dj
+    assert dj["bench"] == "0.14.1" and dj["engine"] == "zword", dj
     assert os.path.isfile(os.path.join(out_cli, "DECODE.md"))
     if target_bin.endswith("sample_bin"):
         assert dj["decompiled"] and len(dj["decompiled"][0]["pseudocode"].strip()) >= 20, dj["decompiled"]
@@ -1389,6 +1389,150 @@ def test_zword_decode_and_mcp(td):
     print("PASS: v0.14.0 zword decode (aim-bench decode, verbal signal, pseudocode, aim_decode MCP)")
 
 
+def test_scope_dialog_and_cycle_waveform_0141(td):
+    """v0.14.1: aim-bench scope + aim_scope MCP, DialogWindow theme checks, bipolar cycle waveform checks."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    import bench as B
+    import mcp_server as MS
+    from look import ui_standards as US
+
+    assert B.VERSION == "0.14.1" and MS.VERSION == "0.14.1"
+    sdir = os.path.join(td, "v0141")
+    os.makedirs(sdir, exist_ok=True)
+
+    # 1. Generate synthetic kick + sidechain pulse & run aim-bench scope against builtin:gain:-3
+    kick_wav = os.path.join(HERE, "signals", "ref-kick-lonlioni-04.wav")
+    if not os.path.isfile(kick_wav):
+        sr = 48000
+        t = np.arange(sr // 2) / sr
+        kick = (np.sin(2 * np.pi * (55 + 90 * np.exp(-t * 35)) * t) * np.exp(-t * 8.0)).astype(np.float32)
+        kick_wav = os.path.join(sdir, "synth_kick.wav")
+        B.write_wav(kick_wav, np.stack([kick, kick], 1), sr)
+    sc_wav = os.path.join(sdir, "sidechain.wav")
+    k_arr, k_sr = B.read_wav(kick_wav)
+    sc = np.zeros_like(k_arr)
+    n_sc = min(len(sc), int(0.05 * k_sr))
+    t_sc = np.arange(n_sc) / k_sr
+    pulse = 0.8 * np.sin(2 * np.pi * 120 * t_sc) * np.exp(-t_sc * 40)
+    sc[:n_sc, 0] = pulse
+    if sc.shape[1] > 1:
+        sc[:n_sc, 1] = pulse
+    B.write_wav(sc_wav, sc, k_sr)
+
+    out_scope = os.path.join(sdir, "scope_out")
+    pr = subprocess.run(
+        [PY, BENCH, "scope", "--wav", kick_wav, "--ref", kick_wav, "--cand", "builtin:gain:-3", "--sidechain", sc_wav, "--zoom", "1/4", "--bpm", "120", "--out", out_scope],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert pr.returncode == 0, pr.stdout + pr.stderr
+    sj = json.load(open(os.path.join(out_scope, "scope.json")))
+    assert sj["bench"] == "0.14.1" and sj["check"] == "scope" and sj["pass"] is True and sj["sidechain"] is True, sj
+    assert abs(sj["metrics"]["comparison"]["gr_peak_db"] - (-3.0)) < 0.6, sj["metrics"]["comparison"]
+    assert sj["metrics"]["comparison"]["sub_phase_corr"] > 0.99, sj["metrics"]["comparison"]
+    for fn in ("scope.json", "SCOPE.md", "scope-sheet.png", "scope.html"):
+        assert os.path.isfile(os.path.join(out_scope, fn)), fn
+    html = open(os.path.join(out_scope, "scope.html"), encoding="utf-8").read()
+    assert "1/8" in html and "1 Bar" in html and "http://" not in html and "https://" not in html
+
+    # 2. MCP tools/list (>= 12) + aim_scope call
+    out_mcp = os.path.join(sdir, "scope_mcp")
+    reqs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "aim_scope", "arguments": {"wav": kick_wav, "cand": "builtin:gain:-3", "out": out_mcp}}},
+    ]
+    pm = subprocess.run([PY, BENCH, "mcp"], input="\n".join(json.dumps(x) for x in reqs) + "\n", capture_output=True, text=True, timeout=60)
+    assert pm.returncode == 0, pm.stderr
+    by_id = {m["id"]: m for m in (json.loads(ln) for ln in pm.stdout.splitlines() if ln.strip()) if "id" in m}
+    tools = [t["name"] for t in by_id[2]["result"]["tools"]]
+    assert len(tools) >= 12 and "aim_scope" in tools, tools
+    assert by_id[3]["result"]["isError"] is False, by_id[3]
+    inner = json.loads(by_id[3]["result"]["content"][0]["text"])
+    assert inner["data"]["bench"] == "0.14.1" and inner["data"]["check"] == "scope", inner
+
+    # 3. ui-popups: DialogWindow source + screenshot tests (cool blue-slate chassis)
+    bad_src = os.path.join(sdir, "dlg_bad")
+    os.makedirs(bad_src, exist_ok=True)
+    open(os.path.join(bad_src, "StreamsDialog.h"), "w").write(
+        "void openStreams() {\n"
+        "  juce::DialogWindow::LaunchOptions o;\n"
+        "  o.dialogTitle = \"Stream from apps\";\n"
+        "  o.useNativeTitleBar = true;\n"
+        "  o.launchAsync();\n"
+        "}\n"
+    )
+    r_bad = US.audit_ui_popups(os.path.join(sdir, "pop_bad"), source_dir=bad_src)
+    kinds_bad = {i["kind"] for i in r_bad["issues"]}
+    assert not r_bad["pass"] and "stock-juce-titlebar" in kinds_bad and "unthemed-dialog-window" in kinds_bad, r_bad
+
+    good_src = os.path.join(sdir, "dlg_good")
+    os.makedirs(good_src, exist_ok=True)
+    open(os.path.join(good_src, "StreamsDialog.h"), "w").write(
+        "void openStreams() {\n"
+        "  juce::DialogWindow::LaunchOptions o;\n"
+        "  o.dialogTitle = \"Stream from apps\";\n"
+        "  o.useNativeTitleBar = false;\n"
+        "  o.backgroundColour = juce::Colour(0xff1b212a);\n"
+        "  if (auto* w = o.launchAsync()) w->setLookAndFeel(&customLnf);\n"
+        "}\n"
+    )
+    r_good = US.audit_ui_popups(os.path.join(sdir, "pop_good"), source_dir=good_src)
+    assert r_good["pass"] and r_good["errors"] == 0, r_good
+
+    bad_png = os.path.join(sdir, "stream_bad.png")
+    im = Image.new("RGB", (800, 500), (33, 40, 50))
+    dr = ImageDraw.Draw(im)
+    dr.rectangle([180, 40, 740, 430], fill=(16, 17, 21))
+    dr.rectangle([180, 40, 740, 74], fill=(41, 50, 55))
+    dr.rectangle([184, 44, 212, 70], fill=(141, 35, 35))
+    im.save(bad_png)
+    r_png_bad = US.audit_ui_popups(os.path.join(sdir, "pop_png_bad"), pictures=[bad_png])
+    assert not r_png_bad["pass"] and any(i["kind"] == "stock-juce-dialog-screenshot" for i in r_png_bad["issues"]), r_png_bad
+
+    clean_png = os.path.join(sdir, "stream_clean.png")
+    im_c = Image.new("RGB", (800, 500), (33, 40, 50))
+    dr_c = ImageDraw.Draw(im_c)
+    dr_c.rectangle([180, 40, 740, 430], fill=(28, 34, 44))
+    im_c.save(clean_png)
+    r_png_ok = US.audit_ui_popups(os.path.join(sdir, "pop_png_ok"), pictures=[clean_png])
+    assert r_png_ok["pass"] and r_png_ok["errors"] == 0, r_png_ok
+
+    # 4. ui-waveform: symmetric ±abs blob + over-zoomed timebase vs clean bipolar cycle
+    w_bad = os.path.join(sdir, "wf_bad")
+    os.makedirs(w_bad, exist_ok=True)
+    open(os.path.join(w_bad, "LiveWaveDeck.h"), "w").write(
+        "static constexpr int kWaveCap = 16384;\n"
+        "float windowSeconds = 6.0f;\n"
+        "void paintWave(juce::Graphics& g) {\n"
+        "  juce::Path wavePath;\n"
+        "  float y = midY - std::abs(sample) * halfH;\n"
+        "  wavePath.cubicTo(0, y, 1, y, 2, y);\n"
+        "}\n"
+    )
+    rw_bad = US.audit_ui_waveform(os.path.join(sdir, "wf_bad_out"), source_dir=w_bad)
+    wk_bad = {i["kind"] for i in rw_bad["issues"]}
+    assert "symmetric-abs-blob-waveform" in wk_bad and "overzoomed-blob-timebase" in wk_bad, rw_bad
+
+    w_good = os.path.join(sdir, "wf_good")
+    os.makedirs(w_good, exist_ok=True)
+    open(os.path.join(w_good, "Oscilloscope.h"), "w").write(
+        "static constexpr int kWaveCap = 131072;\n"
+        "const char* timebase = \"1 Bar 1/2 1/4 1/8\";\n"
+        "const char* trigger = \"Sync Audio\";\n"
+        "void paintWave(juce::Graphics& g) {\n"
+        "  juce::Path wavePath;\n"
+        "  float y = midY - sample * halfH;\n"
+        "  wavePath.cubicTo(0, y, 1, y, 2, y);\n"
+        "}\n"
+    )
+    rw_good = US.audit_ui_waveform(os.path.join(sdir, "wf_good_out"), source_dir=w_good)
+    assert rw_good["pass"] and rw_good["errors"] == 0 and rw_good["warnings"] == 0, rw_good
+
+    print("PASS: v0.14.1 scope + aim_scope MCP + DialogWindow theme + bipolar cycle waveform")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_doctor_builtins(td)
@@ -1408,6 +1552,7 @@ def main():
         test_perceptual_warp_and_joins(td)
         test_scrolling_scope_and_bass_control_audit(td)
         test_zword_decode_and_mcp(td)
+        test_scope_dialog_and_cycle_waveform_0141(td)
     print("ALL PASS")
 
 

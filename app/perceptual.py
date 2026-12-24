@@ -19,7 +19,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "0.14.0"
+VERSION = "0.14.1"
 
 # 24 Zwicker critical band edges (Hz)
 BARK_EDGES = [

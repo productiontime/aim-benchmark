@@ -2,6 +2,19 @@
 
 All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
 
+## [v0.14.1] — 2026-12-24
+
+### Added
+- **Real-Audio & Sidechain Trigger-Locked Oscilloscope (`aim-bench scope` / `app/scope.py`)**
+  - Renders trigger-locked bipolar waveform overlays (`dry`, `ref`, `cand`, optional `sidechain`) plus an envelope delta / GR trace to **`scope-sheet.png`**, **`scope.json`**, **`SCOPE.md`**, and a 100% offline **`scope.html`** viewer (`1/8`, `1/4`, `1/2`, `1 Bar`, `Full` zoom, trace toggles, hover readout, and Web Audio preview).
+  - Measures aligned lag (`smp` / `ms`), null dB, GR peak, crest delta, attack/decay ms, sub (20–120 Hz) energy & phase correlation, DC offset, and clip sample count.
+  - Exposes **`aim_scope`** as MCP tool #12 in `app/mcp_server.py`.
+- **Child `DialogWindow` Theme Guardrails (`app/look/ui_standards.py` `ui-popups`)**
+  - Detects unthemed child `DialogWindow` / `DocumentWindow` / `AlertWindow` / `CallOutBox` launches (**`unthemed-dialog-window`**), native OS titlebars (**`stock-juce-titlebar`**), and stock JUCE slate-teal titlebar + red close button chrome in screenshots (**`stock-juce-dialog-screenshot`**, without bailing out on cool blue-slate chassis) plus stark titlebar/interior clashes (**`dialog-theme-clash-screenshot`**).
+- **Bipolar Cycle Waveform Standards (`app/look/ui_standards.py` `ui-waveform`)**
+  - Enforces the bipolar cycle waveform standard and flags mirrored `±abs(sample)` blob plots (**`symmetric-abs-blob-waveform`**) and hardcoded `>= 4 s` windows lacking zoom controls (**`overzoomed-blob-timebase`**), while skipping scrolling level/GR meters.
+  - Bumps `VERSION` to `0.14.1` across `app/bench.py`, `app/mcp_server.py`, `app/perceptual.py`, `app/deep/zword_decode.py`, and `app/scope.py`.
+
 ## [v0.14.0] — 2026-12-22
 
 ### Added
