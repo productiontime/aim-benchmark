@@ -1007,8 +1007,8 @@ def test_perceptual_warp_and_joins(td):
     import bench as B
     import mcp_server as MS
 
-    assert B.VERSION == "0.14.2", B.VERSION
-    assert MS.VERSION == "0.14.2", MS.VERSION
+    assert B.VERSION == "0.14.3", B.VERSION
+    assert MS.VERSION == "0.14.3", MS.VERSION
 
     vdir = os.path.join(td, "pcp_0131")
     os.makedirs(vdir, exist_ok=True)
@@ -1045,7 +1045,7 @@ def test_perceptual_warp_and_joins(td):
     r_ls = subprocess.run([PY, BENCH, "perceptual", "--ref", p_ref_ls, "--cand", p_cnd_ls, "--out", o_ls], capture_output=True, text=True)
     assert r_ls.returncode == 0, r_ls.stdout + r_ls.stderr
     j_ls = json.load(open(os.path.join(o_ls, "perceptual.json")))
-    assert j_ls["bench"] == "0.14.2" and j_ls["alignment"]["int_delay_samples"] == 384 and j_ls["perceptual_score"] >= 97.0, j_ls
+    assert j_ls["bench"] == "0.14.3" and j_ls["alignment"]["int_delay_samples"] == 384 and j_ls["perceptual_score"] >= 97.0, j_ls
 
     # 2. Short 45 ms periodic vowel snippet shifted by fractional +384.35 samples (~8.0 ms)
     t_sn = np.arange(int(0.045 * sr), dtype=np.float64) / float(sr)
@@ -1164,7 +1164,7 @@ def test_perceptual_warp_and_joins(td):
     pr = subprocess.run([PY, BENCH, "mcp"], input="\n".join(json.dumps(x) for x in reqs) + "\n", capture_output=True, text=True, timeout=60)
     assert pr.returncode == 0, pr.stderr
     by_id = {m["id"]: m for m in (json.loads(ln) for ln in pr.stdout.splitlines() if ln.strip()) if "id" in m}
-    assert by_id[1]["result"]["serverInfo"]["version"] == "0.14.2", by_id[1]
+    assert by_id[1]["result"]["serverInfo"]["version"] == "0.14.3", by_id[1]
     assert by_id[2]["result"]["isError"] is False and json.loads(by_id[2]["result"]["content"][0]["text"])["data"]["perceptual_score"] >= 92.0, by_id[2]
     assert by_id[3]["result"]["isError"] is False and json.loads(by_id[3]["result"]["content"][0]["text"])["data"]["joins_summary"]["audible_joins"] >= 2, by_id[3]
     print("PASS: v0.13.1 perceptual (VERSION parity, leading-silence/8ms slide, warp tracking, joins click/dip/timbre vs clean slide, MCP)")
@@ -1363,7 +1363,7 @@ def test_zword_decode_and_mcp(td):
     assert r_cli.returncode == 0, r_cli.stdout + r_cli.stderr
     assert "We're going to decode this" in r_cli.stdout, r_cli.stdout
     dj = json.load(open(os.path.join(out_cli, "decode.json")))
-    assert dj["bench"] == "0.14.2" and dj["engine"] == "zword", dj
+    assert dj["bench"] == "0.14.3" and dj["engine"] == "zword", dj
     assert os.path.isfile(os.path.join(out_cli, "DECODE.md"))
     if target_bin.endswith("sample_bin"):
         assert dj["decompiled"] and len(dj["decompiled"][0]["pseudocode"].strip()) >= 20, dj["decompiled"]
@@ -1397,7 +1397,7 @@ def test_scope_dialog_and_cycle_waveform_0141(td):
     import mcp_server as MS
     from look import ui_standards as US
 
-    assert B.VERSION == "0.14.2" and MS.VERSION == "0.14.2"
+    assert B.VERSION == "0.14.3" and MS.VERSION == "0.14.3"
     sdir = os.path.join(td, "v0141")
     os.makedirs(sdir, exist_ok=True)
 
@@ -1427,7 +1427,7 @@ def test_scope_dialog_and_cycle_waveform_0141(td):
     )
     assert pr.returncode == 0, pr.stdout + pr.stderr
     sj = json.load(open(os.path.join(out_scope, "scope.json")))
-    assert sj["bench"] == "0.14.2" and sj["check"] == "scope" and sj["pass"] is True and sj["sidechain"] is True, sj
+    assert sj["bench"] == "0.14.3" and sj["check"] == "scope" and sj["pass"] is True and sj["sidechain"] is True, sj
     assert abs(sj["metrics"]["comparison"]["gr_peak_db"] - (-3.0)) < 0.6, sj["metrics"]["comparison"]
     assert sj["metrics"]["comparison"]["sub_phase_corr"] > 0.99, sj["metrics"]["comparison"]
     for fn in ("scope.json", "SCOPE.md", "scope-sheet.png", "scope.html"):
@@ -1450,7 +1450,7 @@ def test_scope_dialog_and_cycle_waveform_0141(td):
     assert len(tools) >= 12 and "aim_scope" in tools, tools
     assert by_id[3]["result"]["isError"] is False, by_id[3]
     inner = json.loads(by_id[3]["result"]["content"][0]["text"])
-    assert inner["data"]["bench"] == "0.14.2" and inner["data"]["check"] == "scope", inner
+    assert inner["data"]["bench"] == "0.14.3" and inner["data"]["check"] == "scope", inner
 
     # 3. ui-popups: DialogWindow source + screenshot tests (cool blue-slate chassis)
     bad_src = os.path.join(sdir, "dlg_bad")
@@ -1539,7 +1539,7 @@ def test_bounce_match_and_materials_0142(td):
     import mcp_server as MS
     import bounce_match as BM
 
-    assert B.VERSION == "0.14.2" and MS.VERSION == "0.14.2" and BM.VERSION == "0.14.2"
+    assert B.VERSION == "0.14.3" and MS.VERSION == "0.14.3" and BM.VERSION == "0.14.3"
     bdir = os.path.join(td, "v0142")
     os.makedirs(bdir, exist_ok=True)
 
@@ -1548,7 +1548,7 @@ def test_bounce_match_and_materials_0142(td):
     pm = subprocess.run([PY, BENCH, "bounce-match", "materials", "--out", mat_dir, "--rate", "48000"], capture_output=True, text=True, timeout=60)
     assert pm.returncode == 0, pm.stdout + pm.stderr
     mj = json.load(open(os.path.join(mat_dir, "materials.json")))
-    assert mj["bench"] == "0.14.2" and set(mj["materials"].keys()) == {"kick", "snare", "hihat", "bass", "vocal"}, mj
+    assert mj["bench"] == "0.14.3" and set(mj["materials"].keys()) == {"kick", "snare", "hihat", "bass", "vocal"}, mj
     assert mj["materials"]["kick"]["group"] == "transient" and mj["materials"]["snare"]["group"] == "transient" and mj["materials"]["hihat"]["group"] == "transient"
     assert mj["materials"]["bass"]["group"] == "tonal" and mj["materials"]["vocal"]["group"] == "tonal"
     for mn in ("kick", "snare", "hihat", "bass", "vocal"):
@@ -1562,7 +1562,7 @@ def test_bounce_match_and_materials_0142(td):
     )
     assert pc.returncode == 0, pc.stdout + pc.stderr
     man = json.load(open(os.path.join(pack_dir, "manifest.json")))
-    assert man["bench"] == "0.14.2" and len(man["entries"]) == 50 and man["deterministic"] is True, man
+    assert man["bench"] == "0.14.3" and len(man["entries"]) == 50 and man["deterministic"] is True, man
     assert man["self_null_db"] <= -90.0 and len(man["points"]) == 5, man
     assert os.path.isfile(os.path.join(pack_dir, "PACK.md"))
 
@@ -1574,7 +1574,7 @@ def test_bounce_match_and_materials_0142(td):
     )
     assert po.returncode == 0, po.stdout + po.stderr
     ro = json.load(open(os.path.join(cmp_ok, "bounce-match.json")))
-    assert ro["bench"] == "0.14.2" and ro["pass"] is True and ro["errors"] == 0, ro
+    assert ro["bench"] == "0.14.3" and ro["pass"] is True and ro["errors"] == 0, ro
     assert ro["transient_vs_tonal"]["transient"]["count"] == 30 and ro["transient_vs_tonal"]["tonal"]["count"] == 20, ro["transient_vs_tonal"]
     assert ro["worst_cell"]["null_db"] <= -90.0, ro["worst_cell"]
     for fp in (
@@ -1623,8 +1623,75 @@ def test_bounce_match_and_materials_0142(td):
     assert len(tools) >= 13 and "aim_bounce_match" in tools, tools
     assert by_id[3]["result"]["isError"] is False, by_id[3]
     inner = json.loads(by_id[3]["result"]["content"][0]["text"])
-    assert inner["data"]["bench"] == "0.14.2" and len(inner["data"]["materials"]) == 5, inner
+    assert inner["data"]["bench"] == "0.14.3" and len(inner["data"]["materials"]) == 5, inner
     print("PASS: v0.14.2 bounce-match (5-stop pack, 5 transient/tonal materials, self-null guard, scope+AB, MCP #13)")
+
+
+def test_proq_eq_curve_weight_0143(td):
+    """v0.14.3: Pro-Q EQ line-weight standard (source + screenshot + emulation_curve_override)."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    import bench as B
+    import mcp_server as MS
+    from look import ui_standards as US
+
+    assert B.VERSION == "0.14.3" and MS.VERSION == "0.14.3"
+    qdir = os.path.join(td, "v0143")
+    os.makedirs(qdir, exist_ok=True)
+
+    bad_src = os.path.join(qdir, "eq_bad")
+    os.makedirs(bad_src, exist_ok=True)
+    open(os.path.join(bad_src, "EqGraph.h"), "w").write(
+        "void paint(juce::Graphics& g) {\n"
+        "  const char* modes = \"HighPass LowPass HighCut LowCut\";\n"
+        "  float y0 = gainToY(0.0f); juce::ignoreUnused(modes, y0);\n"
+        "  g.reduceClipRegion(plotRect);\n"
+        "  juce::Path totalCurve, bandCurve;\n"
+        "  g.strokePath(totalCurve, juce::PathStrokeType(3.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));\n"
+        "  g.strokePath(bandCurve, juce::PathStrokeType(2.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));\n"
+        "}\n"
+        "void mouseDoubleClick(const juce::MouseEvent&) { removeBand(); }\n"
+        "void mouseDrag(const juce::MouseEvent&) { if (isHighPass) setQ(1.0f); }\n"
+    )
+    rb = US.audit_eq_filter_behavior(os.path.join(qdir, "out_bad"), source_dir=bad_src)
+    bk = {i["kind"] for i in rb["issues"]}
+    assert not rb["pass"] and "eq-curve-too-thick" in bk and "eq-band-curve-too-thick" in bk, rb
+
+    ro = US.audit_eq_filter_behavior(os.path.join(qdir, "out_ovr"), source_dir=bad_src, emulation_curve_override=True)
+    assert ro["pass"] and ro["emulation_curve_override"] is True, ro
+
+    good_src = os.path.join(qdir, "eq_good")
+    os.makedirs(good_src, exist_ok=True)
+    open(os.path.join(good_src, "EqGraph.h"), "w").write(
+        "void paint(juce::Graphics& g) {\n"
+        "  const char* modes = \"HighPass LowPass HighCut LowCut\";\n"
+        "  float y0 = gainToY(0.0f); juce::ignoreUnused(modes, y0);\n"
+        "  g.reduceClipRegion(plotRect);\n"
+        "  juce::Path totalCurve, bandCurve;\n"
+        "  g.strokePath(totalCurve, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));\n"
+        "  g.strokePath(bandCurve, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));\n"
+        "}\n"
+        "void mouseDoubleClick(const juce::MouseEvent&) { removeBand(); }\n"
+        "void mouseDrag(const juce::MouseEvent&) { if (isHighPass) setQ(1.0f); }\n"
+    )
+    rg = US.audit_eq_filter_behavior(os.path.join(qdir, "out_good"), source_dir=good_src)
+    assert rg["pass"] and rg["errors"] == 0 and rg["warnings"] == 0, rg
+
+    pts = [(x, 350 - 90 * np.exp(-((x - 600) / 110.0) ** 2) + 60 * np.exp(-((x - 350) / 80.0) ** 2)) for x in range(40, 1160, 4)]
+    im_bad = Image.new("RGB", (1200, 700), (14, 17, 22))
+    ImageDraw.Draw(im_bad).line(pts, fill=(80, 240, 165), width=5)
+    p_bad = os.path.join(qdir, "eq_thick.png")
+    im_bad.save(p_bad)
+    rpb = US.audit_eq_filter_behavior(os.path.join(qdir, "out_pbad"), pictures=[p_bad])
+    assert not rpb["pass"] and any(i["kind"] == "eq-curve-too-thick-visual" for i in rpb["issues"]), rpb
+
+    im_ok = Image.new("RGB", (1200, 700), (14, 17, 22))
+    ImageDraw.Draw(im_ok).line(pts, fill=(235, 200, 90), width=2)
+    p_ok = os.path.join(qdir, "eq_proq.png")
+    im_ok.save(p_ok)
+    rpo = US.audit_eq_filter_behavior(os.path.join(qdir, "out_pok"), pictures=[p_ok])
+    assert rpo["pass"] and rpo["errors"] == 0, rpo
+    print("PASS: v0.14.3 Pro-Q EQ curve weight (source, visual, emulation_curve_override)")
 
 
 def main():
@@ -1648,6 +1715,7 @@ def main():
         test_zword_decode_and_mcp(td)
         test_scope_dialog_and_cycle_waveform_0141(td)
         test_bounce_match_and_materials_0142(td)
+        test_proq_eq_curve_weight_0143(td)
     print("ALL PASS")
 
 

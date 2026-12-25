@@ -2,6 +2,18 @@
 
 All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
 
+## [v0.14.3] — 2026-12-25
+
+### Added
+- **Pro-Q EQ Line-Weight & Visual Discipline Standard (`app/look/ui_standards.py` `eq-filter-behavior`)**
+  - Locks **Pro-Q crisp line thickness** as the default standard for EQ displays:
+    - Main/composite EQ curve: **`1.75–2.0 px`** logical width (`<= 2.5 px` max; flags **`eq-curve-too-thick`** error on `strokePath` > `2.5f`).
+    - Individual band curves: **`1.0–1.5 px`** hairline (`<= 2.0 px`; flags **`eq-band-curve-too-thick`** warn).
+    - Screenshot thickness audit: flags bloated/neon EQ curves (`>= 2.30 px` normalized logical median width; **`eq-curve-too-thick-visual`** error) while passing crisp `1.0–2.0 px` Pro-Q curves.
+  - Adds **`--emulation-curve-override`** / `"emulation_curve_override": true` for explicit device emulations whose curves intentionally differ.
+  - Bumps `VERSION` to `0.14.3` across `app/bench.py`, `app/mcp_server.py`, `app/perceptual.py`, `app/scope.py`, `app/bounce_match.py`, and `app/deep/zword_decode.py`.
+  - Adds `test_proq_eq_curve_weight_0143` in `app/tests_012.py`.
+
 ## [v0.14.2] — 2026-12-25
 
 ### Added

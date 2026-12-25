@@ -920,10 +920,91 @@ def _check_eq_bottom_clamp_visual(pic_path, eq_rect=None):
     return found
 
 
-def audit_eq_filter_behavior(out_dir, source_dir=None, bundle=None, eq_config=None, require_eq=False, accepted=None, pictures=None, eq_rect=None):
+REF_EQ_BAD_THICK_GLOW = os.path.join(AIM_VER_DIR, "signals", "visual-refs", "eq-bad-thick-glow-curve.jpg")
+
+
+def _check_eq_curve_thickness_visual(pic_path, eq_rect=None):
+    """Detect bloated/neon-thick EQ curves exceeding the Pro-Q crisp line standard (~1.75-2.0 px logical, max 2.5 px)."""
+    try:
+        from PIL import Image
+        import numpy as np
+        arr = np.asarray(Image.open(pic_path).convert("RGB"), dtype=np.int16)
+    except Exception:
+        return None
+    H, W, _ = arr.shape
+    if H < 120 or W < 200:
+        return None
+    if eq_rect is not None:
+        if isinstance(eq_rect, dict):
+            rx, ry, rw, rh = int(eq_rect["x"]), int(eq_rect["y"]), int(eq_rect["w"]), int(eq_rect["h"])
+        else:
+            rx, ry, rw, rh = [int(v) for v in eq_rect]
+        rx0, rx1 = max(0, rx), min(W, rx + rw)
+        ry0, ry1 = max(0, ry), min(H, ry + rh)
+    else:
+        rx0, rx1 = int(W * 0.04), int(W * 0.96)
+        ry0, ry1 = int(H * 0.14), int(H * 0.70)
+    if rx1 <= rx0 + 40 or ry1 <= ry0 + 30:
+        return None
+
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    cmax = np.maximum(np.maximum(r, g), b)
+    cmin = np.minimum(np.minimum(r, g), b)
+    # Bright saturated curve strokes (green, cyan, gold, red, purple) — skips dark gridlines and neutral text
+    bright_col = (cmax >= 165) & ((cmax - cmin) >= 55)
+    cols = []
+    for x in range(rx0, rx1, 4):
+        ys = np.where(bright_col[ry0:ry1, x])[0]
+        if not len(ys):
+            continue
+        segs = [s for s in np.split(ys, np.where(np.diff(ys) > 2)[0] + 1) if 1 <= (s[-1] - s[0] + 1) <= 14]
+        if not segs:
+            continue
+        best = max(segs, key=lambda s: int(s[-1] - s[0] + 1))
+        cols.append((x, int(best[-1] - best[0] + 1), float(0.5 * (best[0] + best[-1]))))
+    # Require a horizontally continuous curve chain spanning >= 30% of the plot (ignores buttons, pills & meters)
+    best_chain = []
+    cur = []
+    for it in cols:
+        if cur and (it[0] - cur[-1][0] <= 16) and (abs(it[2] - cur[-1][2]) <= 24):
+            cur.append(it)
+        else:
+            if len(cur) > len(best_chain):
+                best_chain = cur
+            cur = [it]
+    if len(cur) > len(best_chain):
+        best_chain = cur
+    if len(best_chain) < 50:
+        return None
+    span_frac = (best_chain[-1][0] - best_chain[0][0]) / float(max(1, rx1 - rx0))
+    if span_frac < 0.30:
+        return None
+    # Reject flat horizontal panel/button borders (a real EQ curve bends/slopes across frequency)
+    c_arr = np.asarray([it[2] for it in best_chain], dtype=np.float64)
+    if (float(c_arr.max() - c_arr.min()) < max(24.0, H * 0.04)) or (float(np.std(c_arr)) < 6.0):
+        return None
+    ar = np.asarray([it[1] for it in best_chain], dtype=np.float64)
+    scale = max(1.0, W / 1200.0)
+    med = float(np.median(ar))
+    p75 = float(np.percentile(ar, 75))
+    norm_med = med / scale
+    if norm_med >= 2.30:
+        return {
+            "width_px": round(med, 2),
+            "p75_px": round(p75, 2),
+            "logical_px": round(norm_med, 2),
+            "samples": len(best_chain),
+            "span_frac": round(span_frac, 2),
+            "scale": round(scale, 2),
+        }
+    return None
+
+
+def audit_eq_filter_behavior(out_dir, source_dir=None, bundle=None, eq_config=None, require_eq=False, accepted=None, pictures=None, eq_rect=None, emulation_curve_override=False):
     os.makedirs(out_dir, exist_ok=True)
     files = _walk_cpp(source_dir)
     issues = []
+    emul_override = bool(emulation_curve_override or (isinstance(eq_config, dict) and eq_config.get("emulation_curve_override")))
 
     eq_ui_files = []
     eq_dsp_files = []
@@ -1104,6 +1185,70 @@ def audit_eq_filter_behavior(out_dir, source_dir=None, bundle=None, eq_config=No
                     ),
                 })
 
+            # Pro-Q EQ line-weight standard (default unless explicit emulation_curve_override=True)
+            if not emul_override:
+                main_curve_rx = re.compile(r"\b(totalCurve|curvePath|eqCurve|compositeCurve|sumCurve|responsePath|eqPath|masterCurve)\b", re.I)
+                band_curve_rx = re.compile(r"\b(bandCurve|bandPath|singleBand|dynCurve|dynPath|previewCurve)\b", re.I)
+                stroke_rx = re.compile(r"strokePath\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,[^;]{0,160}?PathStrokeType\s*\(\s*(\d+(?:\.\d+)?)f?\b")
+                for m_st in stroke_rx.finditer(stripped):
+                    pvar = m_st.group(1)
+                    width_val = float(m_st.group(2))
+                    ln_st = stripped[:m_st.start()].count("\n") + 1
+                    if main_curve_rx.search(pvar) and width_val > 2.5:
+                        issues.append({
+                            "kind": "eq-curve-too-thick",
+                            "severity": "error",
+                            "file": rel,
+                            "line": ln_st,
+                            "msg": (
+                                f"{rel}:{ln_st}: Main EQ curve `{pvar}` stroked at `{width_val:g} px` (> 2.5 px). "
+                                "Pro-Q standard requires a crisp `1.75–2.0 px` composite EQ curve (max `2.5 px`), "
+                                "no chunky/neon strokes — use `emulation_curve_override` only when emulating another device."
+                            ),
+                        })
+                    elif band_curve_rx.search(pvar) and width_val > 2.0:
+                        issues.append({
+                            "kind": "eq-band-curve-too-thick",
+                            "severity": "warn",
+                            "file": rel,
+                            "line": ln_st,
+                            "msg": (
+                                f"{rel}:{ln_st}: Individual EQ band curve `{pvar}` stroked at `{width_val:g} px` (> 2.0 px). "
+                                "Pro-Q standard keeps individual band curves as hairlines (`1.0–1.5 px`), thinner than the composite curve."
+                            ),
+                        })
+                # Also catch named PathStrokeType variables passed to strokePath(totalCurve, strokeVar)
+                for m_st2 in re.finditer(r"strokePath\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*[\),]", stripped):
+                    pvar, svar = m_st2.group(1), m_st2.group(2)
+                    if not (main_curve_rx.search(pvar) or band_curve_rx.search(pvar)):
+                        continue
+                    m_def = re.search(rf"\b{re.escape(svar)}\s*(?:\(\s*(\d+(?:\.\d+)?)f?\b|[^;]{{0,80}}PathStrokeType\s*\(\s*(\d+(?:\.\d+)?)f?\b)", stripped)
+                    if m_def:
+                        wv = float(m_def.group(1) or m_def.group(2))
+                        ln_st = stripped[:m_st2.start()].count("\n") + 1
+                        if main_curve_rx.search(pvar) and wv > 2.5:
+                            issues.append({
+                                "kind": "eq-curve-too-thick",
+                                "severity": "error",
+                                "file": rel,
+                                "line": ln_st,
+                                "msg": (
+                                    f"{rel}:{ln_st}: Main EQ curve `{pvar}` uses `{svar}` at `{wv:g} px` (> 2.5 px). "
+                                    "Pro-Q standard requires `1.75–2.0 px` (max `2.5 px`) unless `emulation_curve_override` is enabled."
+                                ),
+                            })
+                        elif band_curve_rx.search(pvar) and wv > 2.0:
+                            issues.append({
+                                "kind": "eq-band-curve-too-thick",
+                                "severity": "warn",
+                                "file": rel,
+                                "line": ln_st,
+                                "msg": (
+                                    f"{rel}:{ln_st}: Individual EQ band curve `{pvar}` uses `{svar}` at `{wv:g} px` (> 2.0 px). "
+                                    "Pro-Q standard uses `1.0–1.5 px` hairlines."
+                                ),
+                            })
+
         # Check DSP cut-filter files that manage parametric/graphic EQ slopes (skip fixed-slope hardware console models)
         has_parametric_slopes = bool(re.search(r"(dB/oct|Slope|slopeDb|order\s*=.*round)", stripped))
         if has_parametric_slopes and re.search(r"(b0\s*=|makeHighPass|makeLowPass|Coefficients|recomputeBand)", stripped):
@@ -1195,6 +1340,22 @@ def audit_eq_filter_behavior(out_dir, source_dir=None, bundle=None, eq_config=No
                     "Y-mapping + `g.reduceClipRegion`)."
                 ),
             })
+        if not emul_override:
+            th = _check_eq_curve_thickness_visual(pp, eq_rect=eq_rect)
+            if th:
+                issues.append({
+                    "kind": "eq-curve-too-thick-visual",
+                    "severity": "error",
+                    "file": os.path.basename(pp),
+                    "line": 0,
+                    "msg": (
+                        f"{os.path.basename(pp)}: EQ curve stroke looks overly thick/chunky "
+                        f"(median {th['width_px']} px, p75 {th['p75_px']} px, normalized ~{th['logical_px']} px logical @ {th['scale']}x "
+                        f"across {th['samples']} columns). Pro-Q standard requires crisp `1.75–2.0 px` logical strokes (`<= 2.5 px`) "
+                        f"— ref bad example: `{os.path.basename(REF_EQ_BAD_THICK_GLOW)}`. "
+                        "Use `emulation_curve_override` only when emulating another device."
+                    ),
+                })
 
     if require_eq and not eq_ui_files and not eq_dsp_files and not live_checked and not pic_paths:
         issues.append({
@@ -1217,11 +1378,13 @@ def audit_eq_filter_behavior(out_dir, source_dir=None, bundle=None, eq_config=No
         "check": "eq-filter-behavior",
         "eq_ui_files": [x[0] for x in eq_ui_files],
         "eq_dsp_files": [x[0] for x in eq_dsp_files],
+        "emulation_curve_override": emul_override,
         "errors": len(errs),
         "warnings": len(warns),
         "suppressed": len(suppressed),
         "pass": clean,
         "summary_note": note,
+        "reference_bad_thick_curve": REF_EQ_BAD_THICK_GLOW,
         "issues": kept,
     }
     json.dump(res, open(os.path.join(out_dir, "eq-filter-behavior.json"), "w"), indent=2)
@@ -2420,9 +2583,10 @@ def main_eq_filter(argv):
     ap.add_argument("--bundle")
     ap.add_argument("--pictures", nargs="*")
     ap.add_argument("--require-eq", action="store_true")
+    ap.add_argument("--emulation-curve-override", action="store_true", help="Allow non-Pro-Q curve thickness when explicitly emulating another device")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
-    res = audit_eq_filter_behavior(a.out, source_dir=a.source, bundle=a.bundle, require_eq=a.require_eq, pictures=a.pictures)
+    res = audit_eq_filter_behavior(a.out, source_dir=a.source, bundle=a.bundle, require_eq=a.require_eq, pictures=a.pictures, emulation_curve_override=a.emulation_curve_override)
     print(f"[eq-filter-behavior] {'PASS' if res['pass'] else 'FAIL'} ({res['errors']} err, {res['warnings']} warn) -> {a.out}/EQ-FILTER-BEHAVIOR.md")
     return 0 if res["pass"] else 1
 

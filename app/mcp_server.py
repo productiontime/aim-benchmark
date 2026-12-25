@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIM Benchmark 0.14.2 — Zero-Dependency Stdio MCP Server.
+"""AIM Benchmark 0.14.3 — Zero-Dependency Stdio MCP Server.
 
 Exposes AIM Benchmark's audio, perceptual, anti-aliasing, A/B player, study, gate, and UI
 audits as typed Model Context Protocol (MCP) tools over stdio for Antigravity, Claude Code,
@@ -16,7 +16,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BENCH = os.path.join(HERE, "bench.py")
-VERSION = "0.14.2"
+VERSION = "0.14.3"
 
 TOOLS = [
     {
