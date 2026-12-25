@@ -2431,14 +2431,21 @@ def audit_ui_presets_standard(out_dir, source_dir=None, require_section_presets=
 
 
 # ------------------------------------------------------------------ 8. UI-CHROME-STANDARD (Gear, Version, Hover Help, GUI Size 50%)
-def audit_ui_chrome_standard(out_dir, source_dir=None, accepted=None):
-    """Verify Dane Audio chrome standard: Gear menu with Version, Hover Help toggle + TooltipWindow, and GUI size (down to 50%)."""
+def audit_ui_chrome_standard(out_dir, source_dir=None, accepted=None, release=False):
+    """Verify Dane Audio chrome standard: Gear menu (Version, 50% GUI size) and 4-Part Help System.
+
+    4-Part Help System (inside Gear -> Help):
+      1. Hover Help toggle + TooltipWindow + setTooltip(...) — always error if missing.
+      2. Section Hints toggle (brief inline descriptions, OFF by default) — warn in dev, error with release=True.
+      3. Interactive Guided Tour (section-by-section Back/Next/Skip/Done) — warn in dev, error with release=True.
+      4. In-Plugin Searchable Manual (section list + live search bar) — warn in dev, error with release=True.
+    """
     os.makedirs(out_dir, exist_ok=True)
     files = _walk_cpp(source_dir)
     issues = []
 
     if not files:
-        res = {"check": "ui-chrome-standard", "files_scanned": 0, "errors": 0, "warnings": 0, "pass": True, "issues": []}
+        res = {"check": "ui-chrome-standard", "files_scanned": 0, "release_mode": bool(release), "errors": 0, "warnings": 0, "pass": True, "issues": []}
         json.dump(res, open(os.path.join(out_dir, "ui-chrome-standard.json"), "w"), indent=2)
         open(os.path.join(out_dir, "UI-CHROME-STANDARD.md"), "w").write("# UI Chrome Standard Audit: PASS (no source given)\n")
         return res
@@ -2501,28 +2508,93 @@ def audit_ui_chrome_standard(out_dir, source_dir=None, accepted=None):
             ),
         })
 
+    tier_sev = "error" if release else "warn"
+
+    # Part 2: Section Hints toggle (inline descriptions next to sections/labels, OFF by default)
+    has_section_hints = bool(
+        re.search(r'(sectionHints|showHints|inlineHints|hintsMode|helpHints|showDescriptions|"Section Hints"|"Show Hints"|"Inline Help")', prod_code, re.I)
+    )
+    if not has_section_hints:
+        issues.append({
+            "kind": "chrome-missing-section-hints",
+            "severity": tier_sev,
+            "file": "",
+            "line": 0,
+            "msg": (
+                "4-Part Help (#2 Section Hints) missing: add a toggleable **Section Hints** option under `Gear -> Help` "
+                "(starts OFF to keep the UI clean; shows brief inline descriptions next to section headers/labels when turned ON). "
+                + ("(BLOCKED in `--release` mode.)" if release else "(Reminder in dev mode — required with `--release`.)")
+            ),
+        })
+
+    # Part 3: Interactive Guided Tour (section-by-section spotlight walkthrough with Back / Next / Skip / Done)
+    has_tour_sym = bool(
+        re.search(r'(guidedTour|interactiveTour|helpGuide|tourOverlay|Walkthrough|TourStep|launchTour|startTour|"Guided Tour"|"Interactive Tour"|"Help Guide")', prod_code, re.I)
+    )
+    has_tour_nav = bool(re.search(r"\b(Skip|Next)\b", prod_code) and re.search(r"\b(Back|Prev|Done|Finish)\b", prod_code))
+    has_interactive_tour = has_tour_sym and has_tour_nav
+    if not has_interactive_tour:
+        issues.append({
+            "kind": "chrome-missing-interactive-tour",
+            "severity": tier_sev,
+            "file": "",
+            "line": 0,
+            "msg": (
+                f"4-Part Help (#3 Interactive Guided Tour) incomplete (tour_component={has_tour_sym}, nav_controls={has_tour_nav}): "
+                "add a launchable section-by-section walkthrough under `Gear -> Help` with **Back / Next / Skip / Done** controls. "
+                + ("(BLOCKED in `--release` mode.)" if release else "(Reminder in dev mode — required with `--release`.)")
+            ),
+        })
+
+    # Part 4: In-Plugin Searchable Manual (themed overlay with section list + search bar)
+    has_manual_ui = bool(
+        re.search(r'(manualOverlay|openManual|showManual|pluginManual|ManualView|ManualPanel|"Manual"|"User Manual")', prod_code, re.I)
+    )
+    has_manual_search = bool(re.search(r"(searchBox|searchEditor|manualSearch|filterManual|TextEditor|searchInput)", prod_code, re.I))
+    has_searchable_manual = has_manual_ui and has_manual_search
+    if not has_searchable_manual:
+        issues.append({
+            "kind": "chrome-missing-searchable-manual",
+            "severity": tier_sev,
+            "file": "",
+            "line": 0,
+            "msg": (
+                f"4-Part Help (#4 In-Plugin Searchable Manual) incomplete (manual_overlay={has_manual_ui}, search_bar={has_manual_search}): "
+                "add a themed in-plugin manual overlay under `Gear -> Help` with a clickable section list + live search bar (PDF export optional). "
+                + ("(BLOCKED in `--release` mode.)" if release else "(Reminder in dev mode — required with `--release`.)")
+            ),
+        })
+
     kept, suppressed = _apply_accepted(issues, accepted)
     errs = [i for i in kept if i["severity"] == "error"]
+    warns = [i for i in kept if i["severity"] == "warn"]
     clean = len(errs) == 0
     res = {
         "check": "ui-chrome-standard",
         "files_scanned": len(files),
+        "release_mode": bool(release),
+        "help_tiers": {
+            "hover_help": bool(has_tooltip_inst and has_set_tooltip and has_help_toggle),
+            "section_hints": has_section_hints,
+            "interactive_tour": has_interactive_tour,
+            "searchable_manual": has_searchable_manual,
+        },
         "errors": len(errs),
-        "warnings": 0,
+        "warnings": len(warns),
         "suppressed": len(suppressed),
         "pass": clean,
         "issues": kept,
     }
     json.dump(res, open(os.path.join(out_dir, "ui-chrome-standard.json"), "w"), indent=2)
     lines = [
-        f"# UI Chrome Standard Audit (Gear / Version / Hover Help / Size): {'PASS' if clean else 'FAIL'}",
-        f"Scanned {len(files)} files. {len(errs)} errors.",
+        f"# UI Chrome Standard Audit (Gear / Version / 4-Part Help / Size): {'PASS' if clean else 'FAIL'}",
+        f"Scanned {len(files)} files (release_mode={bool(release)}). {len(errs)} errors, {len(warns)} warnings.",
         "",
     ]
     for iss in kept:
-        lines.append(f"- **[ERROR]** {iss['msg']}")
+        lines.append(f"- **[{iss['severity'].upper()}]** {iss['msg']}")
     if not kept:
-        lines.append("- Clean: Gear menu, visible version, TooltipWindow hover help, and 50%-150% GUI size selector verified.")
+        lines.append("- Clean: Gear menu, visible version, full 4-Part Help System (Hover Help, Section Hints, Interactive Tour, Searchable Manual), and 50%-150% GUI size selector verified.")
     open(os.path.join(out_dir, "UI-CHROME-STANDARD.md"), "w").write("\n".join(lines) + "\n")
     return res
 
@@ -2547,10 +2619,11 @@ def main_ui_presets_standard(argv):
 def main_ui_chrome_standard(argv):
     ap = argparse.ArgumentParser(prog="aim-bench ui-chrome-standard")
     ap.add_argument("--source")
+    ap.add_argument("--release", action="store_true", help="Treat missing 4-Part Help items (#2 Section Hints, #3 Interactive Tour, #4 Searchable Manual) as hard errors")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
-    res = audit_ui_chrome_standard(a.out, source_dir=a.source)
-    print(f"[ui-chrome-standard] {'PASS' if res['pass'] else 'FAIL'} ({res['errors']} err) -> {a.out}/UI-CHROME-STANDARD.md")
+    res = audit_ui_chrome_standard(a.out, source_dir=a.source, release=a.release)
+    print(f"[ui-chrome-standard] {'PASS' if res['pass'] else 'FAIL'} ({res['errors']} err, {res['warnings']} warn) -> {a.out}/UI-CHROME-STANDARD.md")
     return 0 if res["pass"] else 1
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIM Benchmark 0.14.3 - a scriptable, PluginDoctor-style test suite for agents (no GUI).
+"""AIM Benchmark 0.14.4 - a scriptable, PluginDoctor-style test suite for agents (no GUI).
 
 Runs the same tests on a REFERENCE and a CANDIDATE (each one a plug-in, outboard hardware through BusCapture, a command,
 a folder of earlier renders, or a built-in test device) and writes one JSON file, PNG overlay plots, report.html and a short summary.
@@ -66,7 +66,7 @@ sys.path.insert(0, HERE)
 import plots as P
 import blocks as K
 
-VERSION = "0.14.3"
+VERSION = "0.14.4"
 BENCHHOST = os.path.join(HERE, "bin", "BenchHost.exe" if os.name == "nt" else "BenchHost")
 BUSCAPTURE = os.path.join(HERE, "bin", "BusCapture")
 HW_DEVICE = "Universal Audio Thunderbolt"

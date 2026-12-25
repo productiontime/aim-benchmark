@@ -2,6 +2,19 @@
 
 All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
 
+## [v0.14.4] — 2026-12-25
+
+### Added
+- **4-Part Help Standard (`app/look/ui_standards.py` `ui-chrome-standard`)**
+  - Tracks all four help tiers inside `Gear → Help`:
+    1. **Hover Help** toggle (`TooltipWindow` + `setTooltip`) — always required (`error`).
+    2. **Section Hints** toggle (`chrome-missing-section-hints`) — brief inline descriptions next to sections/labels, starting OFF to keep the UI clean.
+    3. **Interactive Guided Tour** (`chrome-missing-interactive-tour`) — section-by-section spotlight walkthrough with **Back / Next / Skip / Done**.
+    4. **In-Plugin Searchable Manual** (`chrome-missing-searchable-manual`) — themed overlay screen inside the plug-in with a clickable section list + live search bar (optional PDF export later).
+  - Parts #2–#4 emit **warnings** during normal/dev builds and become **hard errors** when `--release` is passed.
+  - Bumps `VERSION` to `0.14.4` across `app/bench.py`, `app/mcp_server.py`, `app/perceptual.py`, `app/scope.py`, `app/bounce_match.py`, and `app/deep/zword_decode.py`.
+  - Adds `test_four_part_help_standard_0144` in `app/tests_012.py`.
+
 ## [v0.14.3] — 2026-12-25
 
 ### Added

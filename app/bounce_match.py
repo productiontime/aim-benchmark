@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-VERSION = "0.14.3"
+VERSION = "0.14.4"
 DEFAULT_POINTS = [0.0, 0.25, 0.5, 0.75, 1.0]
 DEFAULT_LEVELS = [-18.0, -3.0]
 DEFAULT_MATERIALS = ["kick", "snare", "hihat", "bass", "vocal"]

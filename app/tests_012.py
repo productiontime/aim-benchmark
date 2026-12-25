@@ -1007,8 +1007,8 @@ def test_perceptual_warp_and_joins(td):
     import bench as B
     import mcp_server as MS
 
-    assert B.VERSION == "0.14.3", B.VERSION
-    assert MS.VERSION == "0.14.3", MS.VERSION
+    assert B.VERSION == "0.14.4", B.VERSION
+    assert MS.VERSION == "0.14.4", MS.VERSION
 
     vdir = os.path.join(td, "pcp_0131")
     os.makedirs(vdir, exist_ok=True)
@@ -1045,7 +1045,7 @@ def test_perceptual_warp_and_joins(td):
     r_ls = subprocess.run([PY, BENCH, "perceptual", "--ref", p_ref_ls, "--cand", p_cnd_ls, "--out", o_ls], capture_output=True, text=True)
     assert r_ls.returncode == 0, r_ls.stdout + r_ls.stderr
     j_ls = json.load(open(os.path.join(o_ls, "perceptual.json")))
-    assert j_ls["bench"] == "0.14.3" and j_ls["alignment"]["int_delay_samples"] == 384 and j_ls["perceptual_score"] >= 97.0, j_ls
+    assert j_ls["bench"] == "0.14.4" and j_ls["alignment"]["int_delay_samples"] == 384 and j_ls["perceptual_score"] >= 97.0, j_ls
 
     # 2. Short 45 ms periodic vowel snippet shifted by fractional +384.35 samples (~8.0 ms)
     t_sn = np.arange(int(0.045 * sr), dtype=np.float64) / float(sr)
@@ -1164,7 +1164,7 @@ def test_perceptual_warp_and_joins(td):
     pr = subprocess.run([PY, BENCH, "mcp"], input="\n".join(json.dumps(x) for x in reqs) + "\n", capture_output=True, text=True, timeout=60)
     assert pr.returncode == 0, pr.stderr
     by_id = {m["id"]: m for m in (json.loads(ln) for ln in pr.stdout.splitlines() if ln.strip()) if "id" in m}
-    assert by_id[1]["result"]["serverInfo"]["version"] == "0.14.3", by_id[1]
+    assert by_id[1]["result"]["serverInfo"]["version"] == "0.14.4", by_id[1]
     assert by_id[2]["result"]["isError"] is False and json.loads(by_id[2]["result"]["content"][0]["text"])["data"]["perceptual_score"] >= 92.0, by_id[2]
     assert by_id[3]["result"]["isError"] is False and json.loads(by_id[3]["result"]["content"][0]["text"])["data"]["joins_summary"]["audible_joins"] >= 2, by_id[3]
     print("PASS: v0.13.1 perceptual (VERSION parity, leading-silence/8ms slide, warp tracking, joins click/dip/timbre vs clean slide, MCP)")
@@ -1363,7 +1363,7 @@ def test_zword_decode_and_mcp(td):
     assert r_cli.returncode == 0, r_cli.stdout + r_cli.stderr
     assert "We're going to decode this" in r_cli.stdout, r_cli.stdout
     dj = json.load(open(os.path.join(out_cli, "decode.json")))
-    assert dj["bench"] == "0.14.3" and dj["engine"] == "zword", dj
+    assert dj["bench"] == "0.14.4" and dj["engine"] == "zword", dj
     assert os.path.isfile(os.path.join(out_cli, "DECODE.md"))
     if target_bin.endswith("sample_bin"):
         assert dj["decompiled"] and len(dj["decompiled"][0]["pseudocode"].strip()) >= 20, dj["decompiled"]
@@ -1397,7 +1397,7 @@ def test_scope_dialog_and_cycle_waveform_0141(td):
     import mcp_server as MS
     from look import ui_standards as US
 
-    assert B.VERSION == "0.14.3" and MS.VERSION == "0.14.3"
+    assert B.VERSION == "0.14.4" and MS.VERSION == "0.14.4"
     sdir = os.path.join(td, "v0141")
     os.makedirs(sdir, exist_ok=True)
 
@@ -1427,7 +1427,7 @@ def test_scope_dialog_and_cycle_waveform_0141(td):
     )
     assert pr.returncode == 0, pr.stdout + pr.stderr
     sj = json.load(open(os.path.join(out_scope, "scope.json")))
-    assert sj["bench"] == "0.14.3" and sj["check"] == "scope" and sj["pass"] is True and sj["sidechain"] is True, sj
+    assert sj["bench"] == "0.14.4" and sj["check"] == "scope" and sj["pass"] is True and sj["sidechain"] is True, sj
     assert abs(sj["metrics"]["comparison"]["gr_peak_db"] - (-3.0)) < 0.6, sj["metrics"]["comparison"]
     assert sj["metrics"]["comparison"]["sub_phase_corr"] > 0.99, sj["metrics"]["comparison"]
     for fn in ("scope.json", "SCOPE.md", "scope-sheet.png", "scope.html"):
@@ -1450,7 +1450,7 @@ def test_scope_dialog_and_cycle_waveform_0141(td):
     assert len(tools) >= 12 and "aim_scope" in tools, tools
     assert by_id[3]["result"]["isError"] is False, by_id[3]
     inner = json.loads(by_id[3]["result"]["content"][0]["text"])
-    assert inner["data"]["bench"] == "0.14.3" and inner["data"]["check"] == "scope", inner
+    assert inner["data"]["bench"] == "0.14.4" and inner["data"]["check"] == "scope", inner
 
     # 3. ui-popups: DialogWindow source + screenshot tests (cool blue-slate chassis)
     bad_src = os.path.join(sdir, "dlg_bad")
@@ -1539,7 +1539,7 @@ def test_bounce_match_and_materials_0142(td):
     import mcp_server as MS
     import bounce_match as BM
 
-    assert B.VERSION == "0.14.3" and MS.VERSION == "0.14.3" and BM.VERSION == "0.14.3"
+    assert B.VERSION == "0.14.4" and MS.VERSION == "0.14.4" and BM.VERSION == "0.14.4"
     bdir = os.path.join(td, "v0142")
     os.makedirs(bdir, exist_ok=True)
 
@@ -1548,7 +1548,7 @@ def test_bounce_match_and_materials_0142(td):
     pm = subprocess.run([PY, BENCH, "bounce-match", "materials", "--out", mat_dir, "--rate", "48000"], capture_output=True, text=True, timeout=60)
     assert pm.returncode == 0, pm.stdout + pm.stderr
     mj = json.load(open(os.path.join(mat_dir, "materials.json")))
-    assert mj["bench"] == "0.14.3" and set(mj["materials"].keys()) == {"kick", "snare", "hihat", "bass", "vocal"}, mj
+    assert mj["bench"] == "0.14.4" and set(mj["materials"].keys()) == {"kick", "snare", "hihat", "bass", "vocal"}, mj
     assert mj["materials"]["kick"]["group"] == "transient" and mj["materials"]["snare"]["group"] == "transient" and mj["materials"]["hihat"]["group"] == "transient"
     assert mj["materials"]["bass"]["group"] == "tonal" and mj["materials"]["vocal"]["group"] == "tonal"
     for mn in ("kick", "snare", "hihat", "bass", "vocal"):
@@ -1562,7 +1562,7 @@ def test_bounce_match_and_materials_0142(td):
     )
     assert pc.returncode == 0, pc.stdout + pc.stderr
     man = json.load(open(os.path.join(pack_dir, "manifest.json")))
-    assert man["bench"] == "0.14.3" and len(man["entries"]) == 50 and man["deterministic"] is True, man
+    assert man["bench"] == "0.14.4" and len(man["entries"]) == 50 and man["deterministic"] is True, man
     assert man["self_null_db"] <= -90.0 and len(man["points"]) == 5, man
     assert os.path.isfile(os.path.join(pack_dir, "PACK.md"))
 
@@ -1574,7 +1574,7 @@ def test_bounce_match_and_materials_0142(td):
     )
     assert po.returncode == 0, po.stdout + po.stderr
     ro = json.load(open(os.path.join(cmp_ok, "bounce-match.json")))
-    assert ro["bench"] == "0.14.3" and ro["pass"] is True and ro["errors"] == 0, ro
+    assert ro["bench"] == "0.14.4" and ro["pass"] is True and ro["errors"] == 0, ro
     assert ro["transient_vs_tonal"]["transient"]["count"] == 30 and ro["transient_vs_tonal"]["tonal"]["count"] == 20, ro["transient_vs_tonal"]
     assert ro["worst_cell"]["null_db"] <= -90.0, ro["worst_cell"]
     for fp in (
@@ -1623,7 +1623,7 @@ def test_bounce_match_and_materials_0142(td):
     assert len(tools) >= 13 and "aim_bounce_match" in tools, tools
     assert by_id[3]["result"]["isError"] is False, by_id[3]
     inner = json.loads(by_id[3]["result"]["content"][0]["text"])
-    assert inner["data"]["bench"] == "0.14.3" and len(inner["data"]["materials"]) == 5, inner
+    assert inner["data"]["bench"] == "0.14.4" and len(inner["data"]["materials"]) == 5, inner
     print("PASS: v0.14.2 bounce-match (5-stop pack, 5 transient/tonal materials, self-null guard, scope+AB, MCP #13)")
 
 
@@ -1635,7 +1635,7 @@ def test_proq_eq_curve_weight_0143(td):
     import mcp_server as MS
     from look import ui_standards as US
 
-    assert B.VERSION == "0.14.3" and MS.VERSION == "0.14.3"
+    assert B.VERSION == "0.14.4" and MS.VERSION == "0.14.4"
     qdir = os.path.join(td, "v0143")
     os.makedirs(qdir, exist_ok=True)
 
@@ -1694,6 +1694,50 @@ def test_proq_eq_curve_weight_0143(td):
     print("PASS: v0.14.3 Pro-Q EQ curve weight (source, visual, emulation_curve_override)")
 
 
+def test_four_part_help_standard_0144(td):
+    """v0.14.4: 4-Part Help System inside Gear -> Help (warn in dev, error with --release)."""
+    import bench as B
+    import mcp_server as MS
+    from look import ui_standards as US
+
+    assert B.VERSION == "0.14.4" and MS.VERSION == "0.14.4"
+    hdir = os.path.join(td, "v0144")
+    os.makedirs(hdir, exist_ok=True)
+
+    # 1. Legacy plugin: Gear + Version + Hover Help + 50% size only (missing #2, #3, #4)
+    legacy_src = os.path.join(hdir, "legacy")
+    os.makedirs(legacy_src, exist_ok=True)
+    open(os.path.join(legacy_src, "Editor.h"), "w").write(
+        "juce::TooltipWindow tooltipWindow{this};\n"
+        "void openGearMenu() { addItem(JucePlugin_VersionString); addItem(\"50%\"); knob.setTooltip(\"Drive\"); }\n"
+    )
+    r_dev = US.audit_ui_chrome_standard(os.path.join(hdir, "out_dev"), source_dir=legacy_src, release=False)
+    wk = {i["kind"] for i in r_dev["issues"]}
+    assert r_dev["pass"] is True and r_dev["errors"] == 0 and r_dev["warnings"] == 3, r_dev
+    assert wk == {"chrome-missing-section-hints", "chrome-missing-interactive-tour", "chrome-missing-searchable-manual"}, wk
+
+    r_rel = US.audit_ui_chrome_standard(os.path.join(hdir, "out_rel"), source_dir=legacy_src, release=True)
+    assert r_rel["pass"] is False and r_rel["errors"] == 3 and r_rel["warnings"] == 0, r_rel
+
+    # 2. Full 4-Part Help plugin -> PASS 0 err, 0 warn even with release=True
+    full_src = os.path.join(hdir, "full")
+    os.makedirs(full_src, exist_ok=True)
+    open(os.path.join(full_src, "Editor.h"), "w").write(
+        "juce::TooltipWindow tooltipWindow{this};\n"
+        "bool sectionHints = false;\n"
+        "void openGearMenu() {\n"
+        "  addItem(JucePlugin_VersionString); addItem(\"50%\"); knob.setTooltip(\"Drive\");\n"
+        "  addItem(\"Section Hints\"); addItem(\"Guided Tour\"); addItem(\"Manual\");\n"
+        "}\n"
+        "void buildTour() { addButton(\"Back\"); addButton(\"Next\"); addButton(\"Skip\"); addButton(\"Done\"); }\n"
+        "void openManual() { juce::TextEditor searchBox; ManualOverlay m; }\n"
+    )
+    r_full = US.audit_ui_chrome_standard(os.path.join(hdir, "out_full"), source_dir=full_src, release=True)
+    assert r_full["pass"] is True and r_full["errors"] == 0 and r_full["warnings"] == 0, r_full
+    assert all(r_full["help_tiers"].values()), r_full["help_tiers"]
+    print("PASS: v0.14.4 4-Part Help Standard (warn in dev, error with --release, full pass)")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_doctor_builtins(td)
@@ -1716,6 +1760,7 @@ def main():
         test_scope_dialog_and_cycle_waveform_0141(td)
         test_bounce_match_and_materials_0142(td)
         test_proq_eq_curve_weight_0143(td)
+        test_four_part_help_standard_0144(td)
     print("ALL PASS")
 
 
