@@ -2,6 +2,17 @@
 
 All notable releases of **AIM Benchmark** are documented here and published under [GitHub Releases](../../releases).
 
+## [v0.14.2] — 2026-12-25
+
+### Added
+- **5-Point Real-Audio Reference Bounce Pack & Transient/Tonal Bit-Match Sweep (`aim-bench bounce-match` / `app/bounce_match.py`)**
+  - Adds `materials`, `capture`, and `compare` subcommands across **5 parameter stops (`0%, 25%, 50%, 75%, 100%`)**, **2 input levels (`-18, -3 dBFS`)**, and **5 materials grouped Transient vs. Tonal**: `kick`, `snare`, `hihat` (`1-bar` 120 BPM groove) vs. `bass`, `vocal` (auto-loads `signals/material/<name>.wav` or `--material name=/path.wav`; ships deterministic offline synthetic builders with zero copyrighted samples).
+  - Freezes a reusable Reference Pack (`dry/`, `ref/`, `manifest.json` with parameter display text & reported latency per stop, `PACK.md`) with a **self-determinism double-bounce guard** (`self_null_db` / `deterministic`) so noisy/modulated references don't trigger impossible null targets.
+  - Compares aligned `null_db`, level delta, crest delta, 24-Bark perceptual score, display-text parity, and **knob taper mismatch** (`taper_mismatch`), writing `bounce-match.json`, `BOUNCE-MATCH.md`, `bounce-match-sheet.png`, worst-stop `worst-scope/scope.html`, and offline `ab_player.html`.
+- **`aim_bounce_match` MCP Tool (#13) & Version Parity**
+  - Exposes `aim_bounce_match` (`materials` / `capture` / `compare`) in `app/mcp_server.py` (now 13 typed tools).
+  - Bumps `VERSION` to `0.14.2` across `app/bench.py`, `app/mcp_server.py`, `app/perceptual.py`, `app/scope.py`, `app/deep/zword_decode.py`, and `app/bounce_match.py`.
+
 ## [v0.14.1] — 2026-12-24
 
 ### Added

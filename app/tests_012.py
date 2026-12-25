@@ -1007,8 +1007,8 @@ def test_perceptual_warp_and_joins(td):
     import bench as B
     import mcp_server as MS
 
-    assert B.VERSION == "0.14.1", B.VERSION
-    assert MS.VERSION == "0.14.1", MS.VERSION
+    assert B.VERSION == "0.14.2", B.VERSION
+    assert MS.VERSION == "0.14.2", MS.VERSION
 
     vdir = os.path.join(td, "pcp_0131")
     os.makedirs(vdir, exist_ok=True)
@@ -1045,7 +1045,7 @@ def test_perceptual_warp_and_joins(td):
     r_ls = subprocess.run([PY, BENCH, "perceptual", "--ref", p_ref_ls, "--cand", p_cnd_ls, "--out", o_ls], capture_output=True, text=True)
     assert r_ls.returncode == 0, r_ls.stdout + r_ls.stderr
     j_ls = json.load(open(os.path.join(o_ls, "perceptual.json")))
-    assert j_ls["bench"] == "0.14.1" and j_ls["alignment"]["int_delay_samples"] == 384 and j_ls["perceptual_score"] >= 97.0, j_ls
+    assert j_ls["bench"] == "0.14.2" and j_ls["alignment"]["int_delay_samples"] == 384 and j_ls["perceptual_score"] >= 97.0, j_ls
 
     # 2. Short 45 ms periodic vowel snippet shifted by fractional +384.35 samples (~8.0 ms)
     t_sn = np.arange(int(0.045 * sr), dtype=np.float64) / float(sr)
@@ -1164,7 +1164,7 @@ def test_perceptual_warp_and_joins(td):
     pr = subprocess.run([PY, BENCH, "mcp"], input="\n".join(json.dumps(x) for x in reqs) + "\n", capture_output=True, text=True, timeout=60)
     assert pr.returncode == 0, pr.stderr
     by_id = {m["id"]: m for m in (json.loads(ln) for ln in pr.stdout.splitlines() if ln.strip()) if "id" in m}
-    assert by_id[1]["result"]["serverInfo"]["version"] == "0.14.1", by_id[1]
+    assert by_id[1]["result"]["serverInfo"]["version"] == "0.14.2", by_id[1]
     assert by_id[2]["result"]["isError"] is False and json.loads(by_id[2]["result"]["content"][0]["text"])["data"]["perceptual_score"] >= 92.0, by_id[2]
     assert by_id[3]["result"]["isError"] is False and json.loads(by_id[3]["result"]["content"][0]["text"])["data"]["joins_summary"]["audible_joins"] >= 2, by_id[3]
     print("PASS: v0.13.1 perceptual (VERSION parity, leading-silence/8ms slide, warp tracking, joins click/dip/timbre vs clean slide, MCP)")
@@ -1363,7 +1363,7 @@ def test_zword_decode_and_mcp(td):
     assert r_cli.returncode == 0, r_cli.stdout + r_cli.stderr
     assert "We're going to decode this" in r_cli.stdout, r_cli.stdout
     dj = json.load(open(os.path.join(out_cli, "decode.json")))
-    assert dj["bench"] == "0.14.1" and dj["engine"] == "zword", dj
+    assert dj["bench"] == "0.14.2" and dj["engine"] == "zword", dj
     assert os.path.isfile(os.path.join(out_cli, "DECODE.md"))
     if target_bin.endswith("sample_bin"):
         assert dj["decompiled"] and len(dj["decompiled"][0]["pseudocode"].strip()) >= 20, dj["decompiled"]
@@ -1397,7 +1397,7 @@ def test_scope_dialog_and_cycle_waveform_0141(td):
     import mcp_server as MS
     from look import ui_standards as US
 
-    assert B.VERSION == "0.14.1" and MS.VERSION == "0.14.1"
+    assert B.VERSION == "0.14.2" and MS.VERSION == "0.14.2"
     sdir = os.path.join(td, "v0141")
     os.makedirs(sdir, exist_ok=True)
 
@@ -1427,7 +1427,7 @@ def test_scope_dialog_and_cycle_waveform_0141(td):
     )
     assert pr.returncode == 0, pr.stdout + pr.stderr
     sj = json.load(open(os.path.join(out_scope, "scope.json")))
-    assert sj["bench"] == "0.14.1" and sj["check"] == "scope" and sj["pass"] is True and sj["sidechain"] is True, sj
+    assert sj["bench"] == "0.14.2" and sj["check"] == "scope" and sj["pass"] is True and sj["sidechain"] is True, sj
     assert abs(sj["metrics"]["comparison"]["gr_peak_db"] - (-3.0)) < 0.6, sj["metrics"]["comparison"]
     assert sj["metrics"]["comparison"]["sub_phase_corr"] > 0.99, sj["metrics"]["comparison"]
     for fn in ("scope.json", "SCOPE.md", "scope-sheet.png", "scope.html"):
@@ -1450,7 +1450,7 @@ def test_scope_dialog_and_cycle_waveform_0141(td):
     assert len(tools) >= 12 and "aim_scope" in tools, tools
     assert by_id[3]["result"]["isError"] is False, by_id[3]
     inner = json.loads(by_id[3]["result"]["content"][0]["text"])
-    assert inner["data"]["bench"] == "0.14.1" and inner["data"]["check"] == "scope", inner
+    assert inner["data"]["bench"] == "0.14.2" and inner["data"]["check"] == "scope", inner
 
     # 3. ui-popups: DialogWindow source + screenshot tests (cool blue-slate chassis)
     bad_src = os.path.join(sdir, "dlg_bad")
@@ -1533,6 +1533,100 @@ def test_scope_dialog_and_cycle_waveform_0141(td):
     print("PASS: v0.14.1 scope + aim_scope MCP + DialogWindow theme + bipolar cycle waveform")
 
 
+def test_bounce_match_and_materials_0142(td):
+    """v0.14.2: 5-point real-audio bounce-match sweep, 5 materials (transient vs tonal), self-null guard & MCP #13."""
+    import bench as B
+    import mcp_server as MS
+    import bounce_match as BM
+
+    assert B.VERSION == "0.14.2" and MS.VERSION == "0.14.2" and BM.VERSION == "0.14.2"
+    bdir = os.path.join(td, "v0142")
+    os.makedirs(bdir, exist_ok=True)
+
+    # 1. Generate 5-material transient vs tonal pack (kick, snare, hihat, bass, vocal)
+    mat_dir = os.path.join(bdir, "materials")
+    pm = subprocess.run([PY, BENCH, "bounce-match", "materials", "--out", mat_dir, "--rate", "48000"], capture_output=True, text=True, timeout=60)
+    assert pm.returncode == 0, pm.stdout + pm.stderr
+    mj = json.load(open(os.path.join(mat_dir, "materials.json")))
+    assert mj["bench"] == "0.14.2" and set(mj["materials"].keys()) == {"kick", "snare", "hihat", "bass", "vocal"}, mj
+    assert mj["materials"]["kick"]["group"] == "transient" and mj["materials"]["snare"]["group"] == "transient" and mj["materials"]["hihat"]["group"] == "transient"
+    assert mj["materials"]["bass"]["group"] == "tonal" and mj["materials"]["vocal"]["group"] == "tonal"
+    for mn in ("kick", "snare", "hihat", "bass", "vocal"):
+        assert os.path.isfile(os.path.join(mat_dir, f"{mn}.wav")), mn
+
+    # 2. Capture 5-point (0/25/50/75/100%) x 2-level (-18/-3 dBFS) x 5-material Reference Pack (50 bounces)
+    pack_dir = os.path.join(bdir, "pack_gain")
+    pc = subprocess.run(
+        [PY, BENCH, "bounce-match", "capture", "--ref", "builtin:gain", "--param", "Gain", "--points", "0,25,50,75,100", "--levels", "-18,-3", "--out", pack_dir],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert pc.returncode == 0, pc.stdout + pc.stderr
+    man = json.load(open(os.path.join(pack_dir, "manifest.json")))
+    assert man["bench"] == "0.14.2" and len(man["entries"]) == 50 and man["deterministic"] is True, man
+    assert man["self_null_db"] <= -90.0 and len(man["points"]) == 5, man
+    assert os.path.isfile(os.path.join(pack_dir, "PACK.md"))
+
+    # 3. Compare identical candidate -> PASS with artifacts (sheet + scope + offline A/B player)
+    cmp_ok = os.path.join(bdir, "cmp_ok")
+    po = subprocess.run(
+        [PY, BENCH, "bounce-match", "compare", "--pack", pack_dir, "--cand", "builtin:gain", "--out", cmp_ok],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert po.returncode == 0, po.stdout + po.stderr
+    ro = json.load(open(os.path.join(cmp_ok, "bounce-match.json")))
+    assert ro["bench"] == "0.14.2" and ro["pass"] is True and ro["errors"] == 0, ro
+    assert ro["transient_vs_tonal"]["transient"]["count"] == 30 and ro["transient_vs_tonal"]["tonal"]["count"] == 20, ro["transient_vs_tonal"]
+    assert ro["worst_cell"]["null_db"] <= -90.0, ro["worst_cell"]
+    for fp in (
+        os.path.join(cmp_ok, "bounce-match.json"),
+        os.path.join(cmp_ok, "BOUNCE-MATCH.md"),
+        os.path.join(cmp_ok, "bounce-match-sheet.png"),
+        os.path.join(cmp_ok, "worst-scope", "scope.html"),
+        os.path.join(cmp_ok, "ab_player.html"),
+    ):
+        assert os.path.isfile(fp), fp
+    ab_html = open(os.path.join(cmp_ok, "ab_player.html"), encoding="utf-8").read()
+    assert "http://" not in ab_html and "https://" not in ab_html
+
+    # 4. Compare nonlinear divergent candidate (tanh) -> FAIL cleanly
+    cmp_bad = os.path.join(bdir, "cmp_bad")
+    pb = subprocess.run(
+        [PY, BENCH, "bounce-match", "compare", "--pack", pack_dir, "--cand", "builtin:tanh:2.5", "--out", cmp_bad, "--no-ab", "--no-scope"],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert pb.returncode == 1, pb.stdout + pb.stderr
+    rb = json.load(open(os.path.join(cmp_bad, "bounce-match.json")))
+    assert rb["pass"] is False and rb["errors"] > 0, rb
+
+    # 5. Non-determinism guard: noisy reference is flagged deterministic=False
+    pack_nz = os.path.join(bdir, "pack_noise")
+    pn = subprocess.run(
+        [PY, BENCH, "bounce-match", "capture", "--ref", "builtin:noise:-40", "--param", "Mix", "--points", "0,50,100", "--levels", "-3", "--materials", "kick", "--out", pack_nz],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert pn.returncode == 0, pn.stdout + pn.stderr
+    mnz = json.load(open(os.path.join(pack_nz, "manifest.json")))
+    assert mnz["deterministic"] is False and mnz["self_null_db"] > -90.0, mnz
+
+    # 6. MCP tool #13 aim_bounce_match
+    out_mcp = os.path.join(bdir, "mcp_mats")
+    reqs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "aim_bounce_match", "arguments": {"mode": "materials", "out": out_mcp}}},
+    ]
+    pmcp = subprocess.run([PY, BENCH, "mcp"], input="\n".join(json.dumps(x) for x in reqs) + "\n", capture_output=True, text=True, timeout=60)
+    assert pmcp.returncode == 0, pmcp.stderr
+    by_id = {m["id"]: m for m in (json.loads(ln) for ln in pmcp.stdout.splitlines() if ln.strip()) if "id" in m}
+    tools = [t["name"] for t in by_id[2]["result"]["tools"]]
+    assert len(tools) >= 13 and "aim_bounce_match" in tools, tools
+    assert by_id[3]["result"]["isError"] is False, by_id[3]
+    inner = json.loads(by_id[3]["result"]["content"][0]["text"])
+    assert inner["data"]["bench"] == "0.14.2" and len(inner["data"]["materials"]) == 5, inner
+    print("PASS: v0.14.2 bounce-match (5-stop pack, 5 transient/tonal materials, self-null guard, scope+AB, MCP #13)")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_doctor_builtins(td)
@@ -1553,6 +1647,7 @@ def main():
         test_scrolling_scope_and_bass_control_audit(td)
         test_zword_decode_and_mcp(td)
         test_scope_dialog_and_cycle_waveform_0141(td)
+        test_bounce_match_and_materials_0142(td)
     print("ALL PASS")
 
 

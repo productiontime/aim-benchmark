@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIM Benchmark 0.14.1 — Zero-Dependency Stdio MCP Server.
+"""AIM Benchmark 0.14.2 — Zero-Dependency Stdio MCP Server.
 
 Exposes AIM Benchmark's audio, perceptual, anti-aliasing, A/B player, study, gate, and UI
 audits as typed Model Context Protocol (MCP) tools over stdio for Antigravity, Claude Code,
@@ -16,7 +16,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BENCH = os.path.join(HERE, "bench.py")
-VERSION = "0.14.1"
+VERSION = "0.14.2"
 
 TOOLS = [
     {
@@ -228,6 +228,32 @@ TOOLS = [
             },
         },
     },
+    {
+        "name": "aim_bounce_match",
+        "description": "5-point (0/25/50/75/100%) real-audio Reference Bounce Pack & bit-match sweep comparing transient (kick, snare, hihat) vs. tonal (bass, vocal) materials across 2 input levels (-18/-3 dBFS), self-determinism floor, display-text parity, aligned null dB, perceptual score, worst-stop scope sheet, and offline A/B player.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["materials", "capture", "compare"], "default": "compare"},
+                "out": {"type": "string", "description": "Output folder"},
+                "pack": {"type": "string", "description": "Existing frozen Reference Pack folder (for compare)"},
+                "ref": {"type": "string", "description": "Reference plugin/builtin spec (for capture or live compare)"},
+                "cand": {"type": "string", "description": "Candidate plugin/builtin spec (for compare)"},
+                "param": {"type": "string", "description": "Parameter name to sweep (e.g. Drive, Mix, Threshold)"},
+                "cand_param": {"type": "string", "description": "Optional candidate parameter name if different"},
+                "points": {"type": "string", "default": "0,0.25,0.5,0.75,1.0"},
+                "levels": {"type": "string", "default": "-18,-3"},
+                "materials": {"type": "string", "default": "kick,snare,hihat,bass,vocal"},
+                "material_overrides": {"type": "array", "items": {"type": "string"}, "description": "Overrides like kick=/path.wav"},
+                "rate": {"type": "integer", "default": 48000},
+                "max_null_db": {"type": "number", "default": -40.0},
+                "max_level_diff": {"type": "number", "default": 0.5},
+                "min_perceptual": {"type": "number", "default": 90.0},
+                "make_scope": {"type": "boolean", "default": True},
+                "make_ab": {"type": "boolean", "default": True},
+            },
+        },
+    },
 ]
 
 
@@ -413,6 +439,52 @@ def _call_tool(name, args):
         for s in args.get("cand_sets") or []:
             cmd += ["--cand-set", s]
         return _run_bench(cmd, os.path.join(out, "scope.json"))
+
+    if name == "aim_bounce_match":
+        mode = args.get("mode", "compare")
+        out = _default_out(f"bounce-{mode}", args.get("out"))
+        cmd = ["bounce-match", mode, "--out", out, "--rate", str(args.get("rate", 48000))]
+        if args.get("materials"):
+            cmd += ["--materials", str(args["materials"])]
+        for mo in args.get("material_overrides") or []:
+            cmd += ["--material", mo]
+        if mode == "materials":
+            return _run_bench(cmd, os.path.join(out, "materials.json"))
+        if mode == "capture":
+            if not args.get("ref") or not args.get("param"):
+                raise ValueError("ref and param are required for mode 'capture'")
+            cmd += ["--ref", args["ref"], "--param", args["param"]]
+            if args.get("points"):
+                cmd += ["--points", str(args["points"])]
+            if args.get("levels"):
+                cmd += ["--levels", str(args["levels"])]
+            return _run_bench(cmd, os.path.join(out, "manifest.json"))
+        if not args.get("cand"):
+            raise ValueError("cand is required for mode 'compare'")
+        cmd += ["--cand", args["cand"]]
+        if args.get("pack"):
+            cmd += ["--pack", args["pack"]]
+        else:
+            if not args.get("ref") or not args.get("param"):
+                raise ValueError("Either pack or both ref and param are required for mode 'compare'")
+            cmd += ["--ref", args["ref"], "--param", args["param"]]
+        if args.get("cand_param"):
+            cmd += ["--cand-param", args["cand_param"]]
+        if args.get("points"):
+            cmd += ["--points", str(args["points"])]
+        if args.get("levels"):
+            cmd += ["--levels", str(args["levels"])]
+        if args.get("max_null_db") is not None:
+            cmd += ["--max-null-db", str(args["max_null_db"])]
+        if args.get("max_level_diff") is not None:
+            cmd += ["--max-level-diff", str(args["max_level_diff"])]
+        if args.get("min_perceptual") is not None:
+            cmd += ["--min-perceptual", str(args["min_perceptual"])]
+        if args.get("make_scope") is False:
+            cmd.append("--no-scope")
+        if args.get("make_ab") is False:
+            cmd.append("--no-ab")
+        return _run_bench(cmd, os.path.join(out, "bounce-match.json"))
 
     raise ValueError(f"Unknown tool: {name}")
 
